@@ -8,36 +8,82 @@ on:
       - master
   workflow_dispatch:
 jobs:
-  gui-static-tests:
-    name: GUI static tests (${{ matrix.os }}, py${{ matrix.python-version }})
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
-        python-version: ["3.10", "3.11", "3.12"]
+  gui-linux:
+    name: Qt6 GUI (Linux)
+    runs-on: ubuntu-24.04
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-      - name: Set up Python
-        uses: actions/setup-python@v5
+      - name: Install Qt
+        uses: jurplel/install-qt-action@v4
         with:
-          python-version: ${{ matrix.python-version }}
-      - name: Resolve pip cache directory
-        id: pip-cache
-        shell: bash
-        run: echo "dir=$(python -m pip cache dir)" >> "$GITHUB_OUTPUT"
-      - name: Cache pip downloads
-        uses: actions/cache@v4
+          version: "6.8.3"
+          cache: true
+      - name: Install build tools
+        run: sudo apt-get update && sudo apt-get install -y ninja-build libgl-dev
+      - name: Configure and build
+        run: |
+          cmake -S gui -B build/gui -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build/gui
+      - name: Core unit tests
+        run: QT_QPA_PLATFORM=offscreen ./build/gui/ltfs-gui-tests
+      - name: Self-test and screenshots
+        run: |
+          QT_QPA_PLATFORM=offscreen ./build/gui/ltfs-gui --self-test
+          QT_QPA_PLATFORM=offscreen ./build/gui/ltfs-gui --screenshots build/screenshots/linux
+      - name: Upload screenshots
+        uses: actions/upload-artifact@v4
         with:
-          path: ${{ steps.pip-cache.outputs.dir }}
-          key: ${{ runner.os }}-py${{ matrix.python-version }}-pip-${{ hashFiles('packaging/appimage/requirements.txt') }}
-          restore-keys: |
-            ${{ runner.os }}-py${{ matrix.python-version }}-pip-
-      - name: Validate Python syntax
-        run: python -m py_compile ltfs_gui.py
-      - name: Run static regression tests
-        run: python -m unittest discover -s tests -v
+          name: qt6-screenshots-linux
+          path: build/screenshots
+  gui-windows:
+    name: Qt6 GUI (Windows, MSYS2 UCRT64)
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+      - name: Set up MSYS2
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-qt6-base
+      - name: Configure and build
+        run: |
+          cmake -S gui -B build/gui -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build/gui
+      - name: Core unit tests
+        run: ./build/gui/ltfs-gui-tests.exe -o build/test-results.txt,txt; cat build/test-results.txt
+      - name: Self-test and screenshots
+        run: |
+          QT_QPA_PLATFORM=offscreen ./build/gui/ltfs-gui.exe --self-test --out build/self-test.txt; cat build/self-test.txt
+          QT_QPA_PLATFORM=offscreen ./build/gui/ltfs-gui.exe --screenshots build/screenshots/windows
+      - name: Upload screenshots
+        uses: actions/upload-artifact@v4
+        with:
+          name: qt6-screenshots-windows
+          path: build/screenshots
+  gui-macos:
+    name: Qt6 GUI (macOS)
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+      - name: Install Qt
+        run: brew install qtbase ninja
+      - name: Configure and build
+        run: |
+          cmake -S gui -B build/gui -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$(brew --prefix qtbase)"
+          cmake --build build/gui
+      - name: Core unit tests
+        run: QT_QPA_PLATFORM=offscreen ./build/gui/ltfs-gui-tests
   ltfs-build:
     name: LTFS build check (${{ matrix.os }})
     runs-on: ${{ matrix.os }}

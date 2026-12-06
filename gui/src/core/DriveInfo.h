@@ -1,0 +1,30 @@
+#pragma once
+
+#include <QList>
+#include <QString>
+#include <QStringList>
+
+namespace ltfsgui {
+
+struct DriveInfo {
+    QString controlPath;     // what ScsiDevice::open() takes
+    QString ltfsDevName;     // what ltfs/mkltfs/ltfsck take as devname / -d
+    QStringList interfaces;  // every OS node for this drive (st0, nst0, sg3, \\.\Tape0 ...)
+    QString scsiAddress;     // host:bus:target:lun
+    QString vendor;
+    QString product;
+    QString revision;
+    QString serial;
+    QString ltoGeneration;   // "LTO-5", or empty
+    bool identified = false; // INQUIRY answered
+    QString accessError;     // why the drive could not be opened, if it could not
+
+    QString displayName() const;   // "HP Ultrium 5-SCSI (LTO-5) [S/N HU1234]"
+    QString shortName() const;     // "HP Ultrium 5-SCSI"
+    QString key() const;           // stable identity for settings: serial, else control path
+};
+
+// Enumerates sequential-access devices (implemented per platform).
+QList<DriveInfo> enumerateDrives(QStringList *notes = nullptr);
+
+} // namespace ltfsgui

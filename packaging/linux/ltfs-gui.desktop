@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=LTFS Manager
+GenericName=LTO Tape Manager
+Comment=Mount, format and diagnose LTO tapes with LTFS
+Exec=ltfs-gui
+Icon=ltfs-gui
+Terminal=false
+Categories=System;Utility;
+Keywords=LTO;LTFS;tape;backup;archive;

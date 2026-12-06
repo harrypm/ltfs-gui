@@ -1,0 +1,54 @@
+#pragma once
+
+#include "app/Widgets.h"
+
+#include <QMap>
+#include <QWidget>
+
+class QCheckBox;
+class QComboBox;
+class QLineEdit;
+class QPushButton;
+class QTreeWidget;
+
+class MountTab : public QWidget {
+    Q_OBJECT
+public:
+    explicit MountTab(const AppContext &ctx, QWidget *parent = nullptr);
+
+public slots:
+    void refreshMounted();
+    void updateToolsState();
+
+private:
+    struct Mounted {
+        QString mountPoint;
+        QString devName;
+        QString source;
+    };
+    QList<Mounted> mountedVolumes() const;
+    void updateForDrive();
+    void suggest();
+    void browse();
+    void mount();
+    void unmountSelected();
+    void openSelected();
+    void waitForIndexWrite(const QString &devName, const QString &controlPath);
+    QString controlPathFor(const QString &devName) const;
+
+    AppContext m_ctx;
+    QLineEdit *m_device = nullptr;
+    QLineEdit *m_mountPoint = nullptr;
+    QLineEdit *m_extra = nullptr;
+    QCheckBox *m_readOnly = nullptr;
+    QCheckBox *m_eject = nullptr;
+    QCheckBox *m_openAfter = nullptr;
+    QComboBox *m_sync = nullptr;
+    QPushButton *m_mountButton = nullptr;
+    QPushButton *m_unmountButton = nullptr;
+    QLabel *m_toolsNote = nullptr;
+    QTreeWidget *m_mounted = nullptr;
+    OutputPane *m_output = nullptr;
+    ToolProcess *m_tool = nullptr;
+    QMap<QString, ToolProcess *> m_ownedMounts; // Windows: mount point -> running ltfs.exe
+};

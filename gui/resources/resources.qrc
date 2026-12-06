@@ -1,0 +1,5 @@
+<RCC>
+    <qresource prefix="/">
+        <file>ltfs-gui.png</file>
+    </qresource>
+</RCC>

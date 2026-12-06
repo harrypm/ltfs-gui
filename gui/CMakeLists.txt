@@ -1,0 +1,116 @@
+cmake_minimum_required(VERSION 3.21)
+
+# Version of the Qt6 GUI (gui/VERSION, semver). The LTFS core keeps its own
+# version in configure.ac.
+file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/VERSION" LTFS_GUI_VERSION LIMIT_COUNT 1)
+string(STRIP "${LTFS_GUI_VERSION}" LTFS_GUI_VERSION)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/VERSION")
+
+project(ltfs_gui VERSION ${LTFS_GUI_VERSION} LANGUAGES CXX)
+
+set(CMAKE_AUTOMOC ON)
+set(CMAKE_AUTORCC ON)
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
+option(LTFS_GUI_BUILD_TESTS "Build the core unit tests" ON)
+option(LTFS_GUI_BUILD_APP "Build the GUI application" ON)
+
+find_package(Qt6 6.5 REQUIRED COMPONENTS Core Gui Widgets Concurrent)
+
+# ------------------------------------------------------------------ core
+# Platform-neutral SCSI command building/parsing plus the per-platform
+# pass-through and drive enumeration. No Qt Widgets here, so the tests and
+# a future CLI can link it.
+set(CORE_SOURCES
+  src/core/ScsiTypes.cpp
+  src/core/Cdb.cpp
+  src/core/ScsiParsers.cpp
+  src/core/LogPages.cpp
+  src/core/Mam.cpp
+  src/core/TapeDrive.cpp
+  src/core/Diagnostics.cpp
+  src/core/LtfsTools.cpp
+  src/core/DriveInfo.cpp
+  src/core/Platform.cpp
+)
+if(WIN32)
+  list(APPEND CORE_SOURCES src/core/ScsiDeviceWin.cpp src/core/DriveEnumeratorWin.cpp)
+elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  list(APPEND CORE_SOURCES src/core/ScsiDeviceLinux.cpp src/core/DriveEnumeratorLinux.cpp)
+else()
+  # macOS (IOKit SCSITask) and the BSDs are not implemented yet: these
+  # report "not supported" instead of pretending to find drives.
+  list(APPEND CORE_SOURCES src/core/ScsiDeviceUnsupported.cpp src/core/DriveEnumeratorUnsupported.cpp)
+endif()
+
+add_library(ltfsgui_core STATIC ${CORE_SOURCES})
+target_include_directories(ltfsgui_core PUBLIC src)
+target_link_libraries(ltfsgui_core PUBLIC Qt6::Core)
+target_compile_definitions(ltfsgui_core PUBLIC LTFS_GUI_VERSION="${LTFS_GUI_VERSION}")
+if(WIN32)
+  target_compile_definitions(ltfsgui_core PUBLIC WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE)
+  target_link_libraries(ltfsgui_core PUBLIC setupapi shell32 advapi32)
+endif()
+if(NOT MSVC)
+  target_compile_options(ltfsgui_core PRIVATE -Wall -Wextra)
+endif()
+
+# ------------------------------------------------------------------ app
+if(LTFS_GUI_BUILD_APP)
+set(APP_SOURCES
+  src/app/main.cpp
+  src/app/AppLog.cpp
+  src/app/DriveModel.cpp
+  src/app/JobRunner.cpp
+  src/app/Theme.cpp
+  src/app/MainWindow.cpp
+  src/app/Widgets.cpp
+  src/app/DrivesTab.cpp
+  src/app/MountTab.cpp
+  src/app/CompressionTab.cpp
+  src/app/FormatTab.cpp
+  src/app/StatusTab.cpp
+  src/app/DiagnosticsTab.cpp
+  src/app/MamTab.cpp
+  src/app/SettingsTab.cpp
+  src/app/LogTab.cpp
+  resources/resources.qrc
+)
+if(WIN32)
+  list(APPEND APP_SOURCES resources/ltfs-gui.rc)
+endif()
+
+add_executable(ltfs-gui ${APP_SOURCES})
+target_link_libraries(ltfs-gui PRIVATE ltfsgui_core Qt6::Gui Qt6::Widgets Qt6::Concurrent)
+set_target_properties(ltfs-gui PROPERTIES
+  WIN32_EXECUTABLE ON
+  MACOSX_BUNDLE ON
+  MACOSX_BUNDLE_BUNDLE_NAME "LTFS Manager"
+  MACOSX_BUNDLE_GUI_IDENTIFIER "io.github.harrypm.ltfs-gui"
+  MACOSX_BUNDLE_SHORT_VERSION_STRING "${LTFS_GUI_VERSION}"
+  MACOSX_BUNDLE_BUNDLE_VERSION "${LTFS_GUI_VERSION}"
+  OUTPUT_NAME "ltfs-gui")
+if(NOT MSVC)
+  target_compile_options(ltfs-gui PRIVATE -Wall -Wextra)
+endif()
+
+include(GNUInstallDirs)
+install(TARGETS ltfs-gui
+  RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
+  BUNDLE DESTINATION .)
+if(UNIX AND NOT APPLE)
+  install(FILES ../packaging/linux/ltfs-gui.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
+  install(FILES resources/ltfs-gui.png DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/512x512/apps)
+endif()
+
+endif()
+
+# ------------------------------------------------------------------ tests
+if(LTFS_GUI_BUILD_TESTS)
+  find_package(Qt6 REQUIRED COMPONENTS Test)
+  enable_testing()
+  add_executable(ltfs-gui-tests tests/test_core.cpp)
+  target_link_libraries(ltfs-gui-tests PRIVATE ltfsgui_core Qt6::Test)
+  add_test(NAME ltfs-gui-core COMMAND ltfs-gui-tests)
+endif()

@@ -34,3 +34,10 @@ GTAGS
 TAGS
 tags
 *~
+
+# Qt6 GUI
+__pycache__/
+gui/build*/
+build/
+dist/
+shelves/
