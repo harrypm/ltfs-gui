@@ -1,0 +1,101 @@
+file	view	note
+linux/light/01_Tape-Drives.png	Tape Drives	
+linux/light/02_MountUnmount.png	Mount/Unmount	
+linux/light/03_Compression-Modes.png	Compression Modes	
+linux/light/04_Format-Tape.png	Format Tape	
+linux/light/05_Status.png	Status	
+linux/light/06_Diagnostics.png	Diagnostics	
+linux/light/07_MAM_Read-MAM.png	MAM > Read MAM	
+linux/light/08_MAM_Write-MAM.png	MAM > Write MAM	
+linux/light/09_MAM_MAM-Info.png	MAM > MAM Info	
+linux/light/10_Theme_Select-Theme.png	Theme > Select Theme	
+linux/light/11_Theme_Preview_Sample-Tab.png	Theme > Preview > Sample Tab	
+linux/light/12_Theme_Preview_Text-Preview.png	Theme > Preview > Text Preview	
+linux/light/13_Theme_Advanced-Settings.png	Theme > Advanced Settings	
+linux/light/14_Theme_Custom-Colors.png	Theme > Custom Colors	
+linux/light/15_Log.png	Log	
+linux/light/16_Dialog_Tape-Device-Permission-Issues.png	Dialog > Tape Device Permission Issues	simulated: example devices /dev/st0 and /dev/nst0
+linux/light/17_Dialog_Color-Dropper-Tool.png	Dialog > Color Dropper Tool	
+linux/system/01_Tape-Drives.png	Tape Drives	legacy bug: applying theme 'system' raised KeyError: 'tab_active'
+linux/system/02_MountUnmount.png	Mount/Unmount	legacy bug: applying theme 'system' raised KeyError: 'tab_active'
+linux/system/03_Compression-Modes.png	Compression Modes	legacy bug: applying theme 'system' raised KeyError: 'tab_active'
+linux/system/04_Format-Tape.png	Format Tape	legacy bug: applying theme 'system' raised KeyError: 'tab_active'
+linux/system/05_Status.png	Status	legacy bug: applying theme 'system' raised KeyError: 'tab_active'
+linux/system/06_Diagnostics.png	Diagnostics	legacy bug: applying theme 'system' raised KeyError: 'tab_active'
+linux/system/07_MAM_Read-MAM.png	MAM > Read MAM	legacy bug: applying theme 'system' raised KeyError: 'tab_active'
+linux/system/08_MAM_Write-MAM.png	MAM > Write MAM	legacy bug: applying theme 'system' raised KeyError: 'tab_active'
+linux/system/09_MAM_MAM-Info.png	MAM > MAM Info	legacy bug: applying theme 'system' raised KeyError: 'tab_active'
+linux/system/10_Theme_Select-Theme.png	Theme > Select Theme	legacy bug: applying theme 'system' raised KeyError: 'tab_active'
+linux/system/11_Theme_Preview_Sample-Tab.png	Theme > Preview > Sample Tab	legacy bug: applying theme 'system' raised KeyError: 'tab_active'
+linux/system/12_Theme_Preview_Text-Preview.png	Theme > Preview > Text Preview	legacy bug: applying theme 'system' raised KeyError: 'tab_active'
+linux/system/13_Theme_Advanced-Settings.png	Theme > Advanced Settings	legacy bug: applying theme 'system' raised KeyError: 'tab_active'
+linux/system/14_Theme_Custom-Colors.png	Theme > Custom Colors	legacy bug: applying theme 'system' raised KeyError: 'tab_active'
+linux/system/15_Log.png	Log	legacy bug: applying theme 'system' raised KeyError: 'tab_active'
+linux/system/16_Dialog_Tape-Device-Permission-Issues.png	Dialog > Tape Device Permission Issues	legacy bug: applying theme 'system' raised KeyError: 'tab_active'; simulated: example devices /dev/st0 and /dev/nst0
+linux/system/17_Dialog_Color-Dropper-Tool.png	Dialog > Color Dropper Tool	legacy bug: applying theme 'system' raised KeyError: 'tab_active'
+linux/dark/01_Tape-Drives.png	Tape Drives	
+linux/dark/02_MountUnmount.png	Mount/Unmount	
+linux/dark/03_Compression-Modes.png	Compression Modes	
+linux/dark/04_Format-Tape.png	Format Tape	
+linux/dark/05_Status.png	Status	
+linux/dark/06_Diagnostics.png	Diagnostics	
+linux/dark/07_MAM_Read-MAM.png	MAM > Read MAM	
+linux/dark/08_MAM_Write-MAM.png	MAM > Write MAM	
+linux/dark/09_MAM_MAM-Info.png	MAM > MAM Info	
+linux/dark/10_Theme_Select-Theme.png	Theme > Select Theme	
+linux/dark/11_Theme_Preview_Sample-Tab.png	Theme > Preview > Sample Tab	
+linux/dark/12_Theme_Preview_Text-Preview.png	Theme > Preview > Text Preview	
+linux/dark/13_Theme_Advanced-Settings.png	Theme > Advanced Settings	
+linux/dark/14_Theme_Custom-Colors.png	Theme > Custom Colors	
+linux/dark/15_Log.png	Log	
+linux/dark/16_Dialog_Tape-Device-Permission-Issues.png	Dialog > Tape Device Permission Issues	simulated: example devices /dev/st0 and /dev/nst0
+linux/dark/17_Dialog_Color-Dropper-Tool.png	Dialog > Color Dropper Tool	
+linux/blue_dark/01_Tape-Drives.png	Tape Drives	
+linux/blue_dark/02_MountUnmount.png	Mount/Unmount	
+linux/blue_dark/03_Compression-Modes.png	Compression Modes	
+linux/blue_dark/04_Format-Tape.png	Format Tape	
+linux/blue_dark/05_Status.png	Status	
+linux/blue_dark/06_Diagnostics.png	Diagnostics	
+linux/blue_dark/07_MAM_Read-MAM.png	MAM > Read MAM	
+linux/blue_dark/08_MAM_Write-MAM.png	MAM > Write MAM	
+linux/blue_dark/09_MAM_MAM-Info.png	MAM > MAM Info	
+linux/blue_dark/10_Theme_Select-Theme.png	Theme > Select Theme	
+linux/blue_dark/11_Theme_Preview_Sample-Tab.png	Theme > Preview > Sample Tab	
+linux/blue_dark/12_Theme_Preview_Text-Preview.png	Theme > Preview > Text Preview	
+linux/blue_dark/13_Theme_Advanced-Settings.png	Theme > Advanced Settings	
+linux/blue_dark/14_Theme_Custom-Colors.png	Theme > Custom Colors	
+linux/blue_dark/15_Log.png	Log	
+linux/blue_dark/16_Dialog_Tape-Device-Permission-Issues.png	Dialog > Tape Device Permission Issues	simulated: example devices /dev/st0 and /dev/nst0
+linux/blue_dark/17_Dialog_Color-Dropper-Tool.png	Dialog > Color Dropper Tool	
+linux/high_contrast/01_Tape-Drives.png	Tape Drives	
+linux/high_contrast/02_MountUnmount.png	Mount/Unmount	
+linux/high_contrast/03_Compression-Modes.png	Compression Modes	
+linux/high_contrast/04_Format-Tape.png	Format Tape	
+linux/high_contrast/05_Status.png	Status	
+linux/high_contrast/06_Diagnostics.png	Diagnostics	
+linux/high_contrast/07_MAM_Read-MAM.png	MAM > Read MAM	
+linux/high_contrast/08_MAM_Write-MAM.png	MAM > Write MAM	
+linux/high_contrast/09_MAM_MAM-Info.png	MAM > MAM Info	
+linux/high_contrast/10_Theme_Select-Theme.png	Theme > Select Theme	
+linux/high_contrast/11_Theme_Preview_Sample-Tab.png	Theme > Preview > Sample Tab	
+linux/high_contrast/12_Theme_Preview_Text-Preview.png	Theme > Preview > Text Preview	
+linux/high_contrast/13_Theme_Advanced-Settings.png	Theme > Advanced Settings	
+linux/high_contrast/14_Theme_Custom-Colors.png	Theme > Custom Colors	
+linux/high_contrast/15_Log.png	Log	
+linux/high_contrast/16_Dialog_Tape-Device-Permission-Issues.png	Dialog > Tape Device Permission Issues	simulated: example devices /dev/st0 and /dev/nst0
+linux/high_contrast/17_Dialog_Color-Dropper-Tool.png	Dialog > Color Dropper Tool	
+linux/light-natural-size/01_Tape-Drives.png	Tape Drives	
+linux/light-natural-size/02_MountUnmount.png	Mount/Unmount	
+linux/light-natural-size/03_Compression-Modes.png	Compression Modes	
+linux/light-natural-size/04_Format-Tape.png	Format Tape	
+linux/light-natural-size/05_Status.png	Status	
+linux/light-natural-size/06_Diagnostics.png	Diagnostics	
+linux/light-natural-size/07_MAM_Read-MAM.png	MAM > Read MAM	
+linux/light-natural-size/08_MAM_Write-MAM.png	MAM > Write MAM	
+linux/light-natural-size/09_MAM_MAM-Info.png	MAM > MAM Info	
+linux/light-natural-size/10_Theme_Select-Theme.png	Theme > Select Theme	
+linux/light-natural-size/11_Theme_Preview_Sample-Tab.png	Theme > Preview > Sample Tab	
+linux/light-natural-size/12_Theme_Preview_Text-Preview.png	Theme > Preview > Text Preview	
+linux/light-natural-size/13_Theme_Advanced-Settings.png	Theme > Advanced Settings	
+linux/light-natural-size/14_Theme_Custom-Colors.png	Theme > Custom Colors	
+linux/light-natural-size/15_Log.png	Log	
