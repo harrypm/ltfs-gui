@@ -25,16 +25,17 @@ fi
 
 echo "== Building LTFS Manager $VERSION"
 cmake -S "$ROOT/gui" -B "$BUILD" -G Ninja -DCMAKE_BUILD_TYPE=Release >/dev/null
-cmake --build "$BUILD"
+cmake --build "$BUILD" -j4
 
-echo "== Unit tests"
-"$BUILD/ltfs-gui-tests.exe" -o "$BUILD/test-results.txt,txt" || { cat "$BUILD/test-results.txt"; exit 1; }
-tail -n 2 "$BUILD/test-results.txt"
+echo "== Tests (core units, CLI, GUI functions)"
+QT_QPA_PLATFORM=offscreen ctest --test-dir "$BUILD" --output-on-failure > "$BUILD/ctest.log" \
+  || { cat "$BUILD/ctest.log"; exit 1; }
+tail -n 3 "$BUILD/ctest.log"
 
 echo "== Staging $STAGE"
 rm -rf "$STAGE"
 mkdir -p "$STAGE"
-cp "$BUILD/ltfs-gui.exe" "$STAGE/"
+cp "$BUILD/ltfs-gui.exe" "$BUILD/ltfs-gui-cli.exe" "$STAGE/"
 windeployqt6 --release --no-translations --no-system-d3d-compiler --no-opengl-sw \
   --no-compiler-runtime --dir "$STAGE" "$STAGE/ltfs-gui.exe" >/dev/null
 
@@ -61,11 +62,14 @@ cp "$ROOT/NOTICES" "$STAGE/NOTICES.txt"
 cp "$ROOT/README_LTFS_GUI.md" "$STAGE/README.md"
 
 echo "== Self-test with a clean PATH"
-# --self-test runs without a GUI platform plugin; a missing DLL would make
-# Windows show a modal error, so give it a time limit.
-rm -f "$BUILD/package-self-test.txt"
-# (absolute paths: with this PATH, plain "timeout" would be Windows' timeout.exe)
-/usr/bin/timeout 120 /usr/bin/env PATH="/c/Windows/System32:/c/Windows"   "$STAGE/ltfs-gui.exe" --self-test --out "$BUILD/package-self-test.txt" >/dev/null   || { echo "self-test failed or hung (missing DLL?)" >&2; exit 1; }
+# The console CLI runs the same report; a missing DLL would make Windows
+# show a modal error, so it gets a time limit (absolute paths: with this
+# PATH, plain "timeout" would be Windows' timeout.exe).
+CLEAN_PATH="/c/Windows/System32:/c/Windows"
+/usr/bin/timeout 120 /usr/bin/env PATH="$CLEAN_PATH" "$STAGE/ltfs-gui-cli.exe" self-test > "$BUILD/package-self-test.txt" \
+  || { echo "CLI self-test failed or hung (missing DLL?)" >&2; exit 1; }
+/usr/bin/timeout 120 /usr/bin/env PATH="$CLEAN_PATH" "$STAGE/ltfs-gui.exe" --self-test --out "$BUILD/package-gui-self-test.txt" >/dev/null \
+  || { echo "GUI self-test failed or hung (missing DLL?)" >&2; exit 1; }
 cat "$BUILD/package-self-test.txt"
 
 echo "== Portable zip"

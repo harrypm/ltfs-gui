@@ -1,12 +1,12 @@
 #include "app/AppLog.h"
 #include "app/DriveModel.h"
+#include "app/GuiTest.h"
 #include "app/JobRunner.h"
 #include "app/MainWindow.h"
 #include "app/Theme.h"
 
-#include "core/LtfsTools.h"
 #include "core/Platform.h"
-#include "core/ScsiDevice.h"
+#include "core/SelfTest.h"
 
 #include <QApplication>
 #include <QCommandLineParser>
@@ -14,50 +14,54 @@
 #include <QEventLoop>
 #include <QFile>
 #include <QRegularExpression>
+#include <QSettings>
 #include <QTabWidget>
-#include <QTextStream>
+#include <QTemporaryDir>
 #include <QTimer>
 
 #include <cstdio>
+
+#ifdef Q_OS_WIN
+#include <windows.h>
+#endif
 
 using namespace ltfsgui;
 
 namespace {
 
-// --self-test / --list-drives: what this build can see, for CI and bug reports.
-int selfTest(const QString &outFile)
+// The GUI is a Windows GUI-subsystem program: attach to the console it was
+// started from (cmd, PowerShell) so --help, --self-test and --gui-test print.
+void attachParentConsole()
 {
-    QString text;
-    QTextStream out(&text);
-    out << "LTFS Manager " << LTFS_GUI_VERSION << " (Qt " << qVersion() << ")\n";
-    out << "System: " << platform::describeSystem() << "\n";
-    out << "Elevated: " << (platform::isElevated() ? "yes" : "no") << "\n";
-    out << "SCSI pass-through: " << (ScsiDevice::platformSupported() ? "supported" : "not implemented") << "\n";
-    QStringList notes;
-    const QList<DriveInfo> drives = enumerateDrives(&notes);
-    for (const QString &n : notes)
-        out << "Note: " << n << "\n";
-    out << "Drives: " << drives.size() << "\n";
-    for (const DriveInfo &d : drives) {
-        out << "  " << d.displayName() << "\n"
-            << "    control " << d.controlPath << ", ltfs devname " << d.ltfsDevName << ", address " << d.scsiAddress << "\n"
-            << "    firmware " << d.revision << ", interfaces " << d.interfaces.join(QStringLiteral(", ")) << "\n";
-        if (!d.accessError.isEmpty())
-            out << "    access: " << d.accessError << "\n";
+#ifdef Q_OS_WIN
+    // Output already redirected (pipe/file, e.g. ctest or "> file"): keep it.
+    const HANDLE current = GetStdHandle(STD_OUTPUT_HANDLE);
+    if (current != nullptr && current != INVALID_HANDLE_VALUE)
+        return;
+    if (AttachConsole(ATTACH_PARENT_PROCESS)) {
+        std::freopen("CONOUT$", "w", stdout);
+        std::freopen("CONOUT$", "w", stderr);
+        std::fputs("\n", stdout);
     }
-    const LtfsTools tools = LtfsTools::locate();
-    out << "ltfs: " << (tools.hasLtfs() ? tools.ltfs : QStringLiteral("not found")) << "\n";
-    out << "mkltfs: " << (tools.hasMkltfs() ? tools.mkltfs : QStringLiteral("not found")) << "\n";
-    out << "ltfsck: " << (tools.hasLtfsck() ? tools.ltfsck : QStringLiteral("not found")) << "\n";
-    out.flush();
-    if (!outFile.isEmpty()) {
-        QFile f(outFile);
-        if (f.open(QIODevice::WriteOnly | QIODevice::Text))
-            f.write(text.toUtf8());
+#endif
+}
+
+bool hasArg(int argc, char *argv[], const char *name)
+{
+    for (int i = 1; i < argc; ++i) {
+        if (qstrcmp(argv[i], name) == 0)
+            return true;
     }
-    std::fputs(text.toLocal8Bit().constData(), stdout);
-    std::fflush(stdout);
-    return 0;
+    return false;
+}
+
+QString argValue(int argc, char *argv[], const char *name)
+{
+    for (int i = 1; i + 1 < argc; ++i) {
+        if (qstrcmp(argv[i], name) == 0)
+            return QString::fromLocal8Bit(argv[i + 1]);
+    }
+    return {};
 }
 
 QString slug(const QString &s)
@@ -75,16 +79,21 @@ void settle(int ms)
     loop.exec();
 }
 
+void waitForScan(DriveModel &drives)
+{
+    if (!drives.refreshing())
+        return;
+    QEventLoop loop;
+    QObject::connect(&drives, &DriveModel::refreshingChanged, &loop, [&loop](bool busy) { if (!busy) loop.quit(); });
+    QTimer::singleShot(120000, &loop, &QEventLoop::quit);
+    loop.exec();
+}
+
 // --screenshots DIR: every tab and MAM sub-tab, light and dark, the Qt6
 // counterpart of docs/legacy-tkinter/screenshots.
 int screenshots(const QString &dir, MainWindow &window, DriveModel &drives)
 {
-    if (drives.refreshing()) {
-        QEventLoop loop;
-        QObject::connect(&drives, &DriveModel::refreshingChanged, &loop, [&loop](bool busy) { if (!busy) loop.quit(); });
-        QTimer::singleShot(60000, &loop, &QEventLoop::quit);
-        loop.exec();
-    }
+    waitForScan(drives);
     window.resize(1040, 780);
     window.show();
     int count = 0;
@@ -124,23 +133,50 @@ int screenshots(const QString &dir, MainWindow &window, DriveModel &drives)
     return count > 0 ? 0 : 1;
 }
 
+// --tab NAME|N: open on that tab (name match ignores case and '&').
+bool selectTab(QTabWidget *tabs, const QString &spec)
+{
+    bool isNumber = false;
+    const int n = spec.toInt(&isNumber);
+    if (isNumber && n >= 0 && n < tabs->count()) {
+        tabs->setCurrentIndex(n);
+        return true;
+    }
+    const QString wanted = slug(spec).toLower();
+    for (int i = 0; i < tabs->count(); ++i) {
+        if (slug(tabs->tabText(i)).toLower() == wanted || slug(tabs->tabText(i)).toLower().startsWith(wanted)) {
+            tabs->setCurrentIndex(i);
+            return true;
+        }
+    }
+    return false;
+}
+
 } // namespace
 
 int main(int argc, char *argv[])
 {
+    const bool consoleMode = hasArg(argc, argv, "--self-test") || hasArg(argc, argv, "--gui-test") || hasArg(argc, argv, "--help")
+                          || hasArg(argc, argv, "-h") || hasArg(argc, argv, "--version") || hasArg(argc, argv, "-v");
+    if (consoleMode)
+        attachParentConsole();
+
     // --self-test needs no GUI: run it on QCoreApplication so it works with
     // no display and no Qt platform plugin (packages, CI, SSH sessions).
-    for (int i = 1; i < argc; ++i) {
-        if (qstrcmp(argv[i], "--self-test") == 0) {
-            QCoreApplication core(argc, argv);
-            QCoreApplication::setApplicationName(QStringLiteral("ltfs-gui"));
-            QString outFile;
-            for (int j = 1; j + 1 < argc; ++j) {
-                if (qstrcmp(argv[j], "--out") == 0)
-                    outFile = QString::fromLocal8Bit(argv[j + 1]);
-            }
-            return selfTest(outFile);
+    if (hasArg(argc, argv, "--self-test")) {
+        QCoreApplication core(argc, argv);
+        QCoreApplication::setOrganizationName(QStringLiteral("ltfs-gui"));
+        QCoreApplication::setApplicationName(QStringLiteral("ltfs-gui"));
+        const QString text = selfTestReport();
+        const QString outFile = argValue(argc, argv, "--out");
+        if (!outFile.isEmpty()) {
+            QFile f(outFile);
+            if (f.open(QIODevice::WriteOnly | QIODevice::Text))
+                f.write(text.toUtf8());
         }
+        std::fputs(text.toLocal8Bit().constData(), stdout);
+        std::fflush(stdout);
+        return 0;
     }
 
     QApplication app(argc, argv);
@@ -151,19 +187,31 @@ int main(int argc, char *argv[])
     QApplication::setWindowIcon(QIcon(QStringLiteral(":/ltfs-gui.png")));
 
     QCommandLineParser parser;
-    parser.setApplicationDescription(QStringLiteral("LTFS Manager: LTO tape drive and LTFS volume management"));
+    parser.setApplicationDescription(QStringLiteral(
+        "LTFS Manager: LTO tape drive and LTFS volume management.\n"
+        "Every function is also available without the GUI: run ltfs-gui-cli --help."));
     parser.addHelpOption();
     parser.addVersionOption();
-    QCommandLineOption selfTestOption(QStringLiteral("self-test"), QStringLiteral("Print drives, tools and platform support, then exit."));
-    QCommandLineOption outOption(QStringLiteral("out"), QStringLiteral("Also write --self-test output to <file>."), QStringLiteral("file"));
+    QCommandLineOption driveOption({QStringLiteral("d"), QStringLiteral("drive")},
+                                   QStringLiteral("Open with this drive selected: index, device path, LTFS device name or serial."),
+                                   QStringLiteral("drive"));
+    QCommandLineOption tabOption(QStringLiteral("tab"), QStringLiteral("Open on this tab: name (e.g. mam, diagnostics) or number."), QStringLiteral("tab"));
+    QCommandLineOption selfTestOption(QStringLiteral("self-test"), QStringLiteral("Print platform support, drives and LTFS programs found, then exit."));
+    QCommandLineOption guiTestOption(QStringLiteral("gui-test"),
+                                     QStringLiteral("Load the window and test its functions (read-only drive functions when a drive is present), print PASS/FAIL, exit 1 on failure."));
+    QCommandLineOption outOption(QStringLiteral("out"), QStringLiteral("Also write the --self-test / --gui-test report to <file>."), QStringLiteral("file"));
     QCommandLineOption shotsOption(QStringLiteral("screenshots"), QStringLiteral("Save a PNG of every tab (light and dark) to <dir>, then exit."), QStringLiteral("dir"));
-    parser.addOption(selfTestOption);
-    parser.addOption(outOption);
-    parser.addOption(shotsOption);
+    parser.addOptions({driveOption, tabOption, selfTestOption, guiTestOption, outOption, shotsOption});
     parser.process(app);
 
-    if (parser.isSet(selfTestOption))
-        return selfTest(parser.value(outOption));
+    const bool guiTest = parser.isSet(guiTestOption);
+    QTemporaryDir testSettings;
+    if (guiTest) {
+        // Keep the user's settings (theme, LTFS folder) out of the test.
+        QSettings::setDefaultFormat(QSettings::IniFormat);
+        QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, testSettings.path());
+        QSettings().setValue(QStringLiteral("pollDrive"), false);
+    }
 
     theme::apply(theme::load());
     AppLog::log(QStringLiteral("LTFS Manager %1 started on %2").arg(QStringLiteral(LTFS_GUI_VERSION), platform::describeSystem()));
@@ -173,8 +221,35 @@ int main(int argc, char *argv[])
     MainWindow window(&drives, &jobs);
     drives.refresh();
 
+    if (guiTest) {
+        GuiTestOptions options;
+        options.driveSpec = parser.value(driveOption);
+        options.outFile = parser.value(outOption);
+        return runGuiTest(window, drives, jobs, options);
+    }
     if (parser.isSet(shotsOption))
         return screenshots(parser.value(shotsOption), window, drives);
+
+    if (parser.isSet(tabOption) && !selectTab(window.tabs(), parser.value(tabOption)))
+        AppLog::log(QStringLiteral("--tab %1: no such tab").arg(parser.value(tabOption)));
+    if (parser.isSet(driveOption)) {
+        const QString spec = parser.value(driveOption);
+        // refreshingChanged(false) comes after the model picked its default drive
+        QObject::connect(&drives, &DriveModel::refreshingChanged, &window, [&drives, spec](bool busy) {
+            if (busy)
+                return;
+            DriveInfo match;
+            QString error;
+            if (!resolveDrive(drives.drives(), spec, &match, &error)) {
+                AppLog::log(QStringLiteral("--drive %1: %2").arg(spec, error));
+                return;
+            }
+            for (int i = 0; i < drives.drives().size(); ++i) {
+                if (drives.drives()[i].controlPath == match.controlPath)
+                    drives.setCurrentIndex(i);
+            }
+        });
+    }
 
     window.show();
     return app.exec();

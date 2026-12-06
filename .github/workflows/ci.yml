@@ -25,11 +25,11 @@ jobs:
         run: |
           cmake -S gui -B build/gui -G Ninja -DCMAKE_BUILD_TYPE=Release
           cmake --build build/gui
-      - name: Core unit tests
-        run: QT_QPA_PLATFORM=offscreen ./build/gui/ltfs-gui-tests
-      - name: Self-test and screenshots
+      - name: Tests (core units, CLI, GUI functions)
+        run: QT_QPA_PLATFORM=offscreen ctest --test-dir build/gui --output-on-failure -V
+      - name: CLI self-test and screenshots
         run: |
-          QT_QPA_PLATFORM=offscreen ./build/gui/ltfs-gui --self-test
+          ./build/gui/ltfs-gui-cli self-test
           QT_QPA_PLATFORM=offscreen ./build/gui/ltfs-gui --screenshots build/screenshots/linux
       - name: Upload screenshots
         uses: actions/upload-artifact@v4
@@ -59,11 +59,11 @@ jobs:
         run: |
           cmake -S gui -B build/gui -G Ninja -DCMAKE_BUILD_TYPE=Release
           cmake --build build/gui
-      - name: Core unit tests
-        run: ./build/gui/ltfs-gui-tests.exe -o build/test-results.txt,txt; cat build/test-results.txt
-      - name: Self-test and screenshots
+      - name: Tests (core units, CLI, GUI functions)
+        run: ctest --test-dir build/gui --output-on-failure -V
+      - name: CLI self-test and screenshots
         run: |
-          QT_QPA_PLATFORM=offscreen ./build/gui/ltfs-gui.exe --self-test --out build/self-test.txt; cat build/self-test.txt
+          ./build/gui/ltfs-gui-cli.exe self-test
           QT_QPA_PLATFORM=offscreen ./build/gui/ltfs-gui.exe --screenshots build/screenshots/windows
       - name: Upload screenshots
         uses: actions/upload-artifact@v4
@@ -82,8 +82,8 @@ jobs:
         run: |
           cmake -S gui -B build/gui -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$(brew --prefix qtbase)"
           cmake --build build/gui
-      - name: Core unit tests
-        run: QT_QPA_PLATFORM=offscreen ./build/gui/ltfs-gui-tests
+      - name: Tests (core units, CLI, GUI functions)
+        run: QT_QPA_PLATFORM=offscreen ctest --test-dir build/gui --output-on-failure -V
   ltfs-build:
     name: LTFS build check (${{ matrix.os }})
     runs-on: ${{ matrix.os }}

@@ -31,13 +31,50 @@ The drive chosen at the top of the window is used by every tab. The status bar s
 - **Linux**: your user needs read/write access to `/dev/sg*` for the drive. On most distributions that is the `tape` group: `sudo usermod -aG tape $USER`, then log out and in.
 - **Windows**: direct drive commands need Administrator rights. Use **Restart as Administrator** in the toolbar. A drive in use by another program (for example the HPE StoreOpen LTFS service) cannot be opened until that program releases it.
 
-## Command line
+## Command line: ltfs-gui-cli
+
+Every function of the app is also a command of `ltfs-gui-cli`, a console program built from the same core, for scripts, SSH sessions and machines without a desktop. `ltfs-gui-cli --help` lists everything:
+
+| Area | Commands |
+|---|---|
+| Drives | `list`, `info`, `status`, `tape`, `position`, `hardware`, `firmware`, `logpages [--page HEX]`, `errors`, `cleaning`, `load`, `eject`, `rewind`, `retension`, `reset --yes`, `compression [on\|off]` |
+| Cartridge memory | `mam read [ID ...]`, `mam write ID VALUE [--hex\|--decimal] --yes`, `mam summary`, `mam dump`, `mam space`, `mam validate`, `mam attrs` |
+| Tests | `test seek`, `test load-unload --yes`, `test readwrite --yes [--yes-erase]`, `test full [--yes]` |
+| LTFS volumes | `tools`, `mounts`, `mount MOUNTPOINT [--ro] [--sync TYPE] [--eject] [-o OPTS]`, `unmount MOUNTPOINT`, `format --yes [--serial ABC123] [--name NAME] [--block-size N] [--no-compression] [--force]`, `unformat --yes`, `check [--deep] [--salvage]`, `rollback-points`, `rollback GEN [--erase-history --yes]` |
+| Other | `self-test`, `help`, `version` |
+
+- `-d, --drive` picks the drive: an index from `list`, a device path (`/dev/sg3`, `\\.\Tape0`), the LTFS device name or the drive serial. It is required when more than one drive is attached.
+- Anything that changes the cartridge or the drive needs `--yes`. `test readwrite` on a cartridge that holds data also needs `--yes-erase`.
+- Drive commands refuse to run while LTFS has the drive mounted.
+- Exit codes: 0 done, 1 failed, 2 usage error, 3 drive not found.
 
 ```
-ltfs-gui --self-test [--out file]   # platform support, drives and LTFS tools found, then exit
-ltfs-gui --screenshots <dir>        # PNG of every tab in light and dark, then exit
-ltfs-gui --version
+ltfs-gui-cli list
+ltfs-gui-cli -d 0 mam read 0806 0803
+ltfs-gui-cli -d /dev/sg3 format --serial ABC123 --name "Archive 3" --yes
+ltfs-gui-cli -d HU1234ABCD logpages --page 2E
 ```
+
+## GUI options and testing
+
+```
+ltfs-gui [--drive DRIVE] [--tab NAME]  # open with a drive selected and/or on a tab (e.g. --tab mam)
+ltfs-gui --gui-test [--drive DRIVE] [--out file]
+ltfs-gui --self-test [--out file]      # platform support, drives and LTFS tools found
+ltfs-gui --screenshots <dir>           # PNG of every tab in light and dark
+```
+
+`--gui-test` loads the real window and works it in-process, then prints PASS, FAIL or SKIP per check and exits with 1 if anything failed. It checks:
+
+- every tab and sub-tab exists, and every button is connected to an action;
+- every tab label is drawn in full, measured in pixels;
+- both themes apply, and every tab renders;
+- the Status and Log tabs work, and saving and HTML/text export write correct files;
+- the Mount and Format buttons match the LTFS programs found.
+
+With a drive attached it also clicks every read-only drive function (Drive Info, all diagnostics, compression read and the MAM reads) and checks that each one answers. Functions that move or write the tape are only checked for being connected. The test keeps its settings in a temporary folder, so your theme and paths are not touched. If the label check fails, set `LTFS_GUI_TEST_IMAGES=<dir>` to save the tab-bar images it measured.
+
+`ctest` runs the core unit tests, the CLI checks and the GUI test; CI runs them on Linux, Windows and macOS.
 
 ## Building
 
@@ -46,8 +83,10 @@ Requires CMake 3.21+ and Qt 6.5+ (Core, Gui, Widgets, Concurrent, Test).
 ```
 cmake -S gui -B build/gui -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build/gui
-./build/gui/ltfs-gui-tests        # core unit tests
+QT_QPA_PLATFORM=offscreen ctest --test-dir build/gui --output-on-failure
 ```
+
+This builds `ltfs-gui` (the app), `ltfs-gui-cli` (the command line) and `ltfs-gui-tests` (core unit tests).
 
 - **Windows**: build in an MSYS2 UCRT64 shell (`mingw-w64-ucrt-x86_64-qt6-base`, `cmake`, `ninja`). `packaging/windows/build-windows.sh` makes the portable zip and the installer.
 - **macOS**: `brew install qtbase ninja`, then add `-DCMAKE_PREFIX_PATH="$(brew --prefix qtbase)"`.

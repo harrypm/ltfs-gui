@@ -45,18 +45,58 @@ void OutputPane::appendLine(const QString &text)
     verticalScrollBar()->setValue(verticalScrollBar()->maximum());
 }
 
+bool writeTextFile(const QString &path, const QString &text, QString *error)
+{
+    QFile f(path);
+    if (!f.open(QIODevice::WriteOnly | QIODevice::Text)) {
+        if (error)
+            *error = QStringLiteral("Cannot write %1: %2").arg(path, f.errorString());
+        return false;
+    }
+    f.write(text.toUtf8());
+    AppLog::log(QStringLiteral("Saved %1").arg(path));
+    return true;
+}
+
 void OutputPane::saveAs(QWidget *parent, const QString &title)
 {
     const QString file = QFileDialog::getSaveFileName(parent, title, QString(), QStringLiteral("Text files (*.txt);;All files (*)"));
     if (file.isEmpty())
         return;
-    QFile f(file);
-    if (!f.open(QIODevice::WriteOnly | QIODevice::Text)) {
-        QMessageBox::critical(parent, title, QStringLiteral("Cannot write %1: %2").arg(file, f.errorString()));
-        return;
+    QString error;
+    if (!writeTextFile(file, toPlainText(), &error))
+        QMessageBox::critical(parent, title, error);
+}
+
+QString reportText(const QString &title, const QString &device, const QList<ReportSection> &sections, bool html)
+{
+    const QString stamp = QDateTime::currentDateTime().toString(QStringLiteral("yyyy-MM-dd HH:mm:ss"));
+    QString content;
+    if (!html) {
+        content = QStringLiteral("%1\n%2\nDevice: %3\nGenerated: %4 by LTFS Manager %5\n")
+                      .arg(title, QString(title.size(), QLatin1Char('=')), device, stamp, QStringLiteral(LTFS_GUI_VERSION));
+        for (const ReportSection &s : sections)
+            content += QStringLiteral("\n%1\n%2\n%3\n").arg(s.heading, QString(s.heading.size(), QLatin1Char('-')), s.text);
+        return content;
     }
-    f.write(toPlainText().toUtf8());
-    AppLog::log(QStringLiteral("Saved %1").arg(file));
+    content = QStringLiteral("<!DOCTYPE html>\n<html><head><meta charset=\"utf-8\"><title>%1 - %2</title>"
+                             "<style>body{font-family:sans-serif;margin:24px;max-width:1100px}"
+                             "header{background:#f0f0f0;padding:12px 16px;border-radius:6px}"
+                             "section{margin:20px 0;padding:12px 16px;border:1px solid #ddd;border-radius:6px}"
+                             "pre{background:#f8f8f8;padding:10px;overflow-x:auto;white-space:pre-wrap}</style></head><body>")
+                  .arg(title.toHtmlEscaped(), device.toHtmlEscaped());
+    content += QStringLiteral("<header><h1>%1</h1><p><b>Device:</b> %2<br><b>Generated:</b> %3 by LTFS Manager %4</p></header>")
+                   .arg(title.toHtmlEscaped(), device.toHtmlEscaped(), stamp, QStringLiteral(LTFS_GUI_VERSION));
+    for (const ReportSection &s : sections)
+        content += QStringLiteral("<section><h2>%1</h2><pre>%2</pre></section>").arg(s.heading.toHtmlEscaped(), s.text.toHtmlEscaped());
+    content += QStringLiteral("</body></html>\n");
+    return content;
+}
+
+bool writeReportFile(const QString &path, const QString &title, const QString &device, const QList<ReportSection> &sections, QString *error)
+{
+    const bool html = QFileInfo(path).suffix().compare(QLatin1String("txt"), Qt::CaseInsensitive) != 0;
+    return writeTextFile(path, reportText(title, device, sections, html), error);
 }
 
 void exportReport(QWidget *parent, const QString &title, const QString &device, const QList<ReportSection> &sections)
@@ -65,33 +105,11 @@ void exportReport(QWidget *parent, const QString &title, const QString &device, 
                                                       QStringLiteral("HTML files (*.html);;Text files (*.txt)"));
     if (file.isEmpty())
         return;
-    const QString stamp = QDateTime::currentDateTime().toString(QStringLiteral("yyyy-MM-dd HH:mm:ss"));
-    QString content;
-    if (QFileInfo(file).suffix().compare(QLatin1String("txt"), Qt::CaseInsensitive) == 0) {
-        content = QStringLiteral("%1\n%2\nDevice: %3\nGenerated: %4 by LTFS Manager %5\n")
-                      .arg(title, QString(title.size(), QLatin1Char('=')), device, stamp, QStringLiteral(LTFS_GUI_VERSION));
-        for (const ReportSection &s : sections)
-            content += QStringLiteral("\n%1\n%2\n%3\n").arg(s.heading, QString(s.heading.size(), QLatin1Char('-')), s.text);
-    } else {
-        content = QStringLiteral("<!DOCTYPE html>\n<html><head><meta charset=\"utf-8\"><title>%1 - %2</title>"
-                                 "<style>body{font-family:sans-serif;margin:24px;max-width:1100px}"
-                                 "header{background:#f0f0f0;padding:12px 16px;border-radius:6px}"
-                                 "section{margin:20px 0;padding:12px 16px;border:1px solid #ddd;border-radius:6px}"
-                                 "pre{background:#f8f8f8;padding:10px;overflow-x:auto;white-space:pre-wrap}</style></head><body>")
-                      .arg(title.toHtmlEscaped(), device.toHtmlEscaped());
-        content += QStringLiteral("<header><h1>%1</h1><p><b>Device:</b> %2<br><b>Generated:</b> %3 by LTFS Manager %4</p></header>")
-                       .arg(title.toHtmlEscaped(), device.toHtmlEscaped(), stamp, QStringLiteral(LTFS_GUI_VERSION));
-        for (const ReportSection &s : sections)
-            content += QStringLiteral("<section><h2>%1</h2><pre>%2</pre></section>").arg(s.heading.toHtmlEscaped(), s.text.toHtmlEscaped());
-        content += QStringLiteral("</body></html>\n");
-    }
-    QFile f(file);
-    if (!f.open(QIODevice::WriteOnly | QIODevice::Text)) {
-        QMessageBox::critical(parent, title, QStringLiteral("Cannot write %1: %2").arg(file, f.errorString()));
-        return;
-    }
-    f.write(content.toUtf8());
-    AppLog::log(QStringLiteral("Exported %1 to %2").arg(title, file));
+    QString error;
+    if (writeReportFile(file, title, device, sections, &error))
+        AppLog::log(QStringLiteral("Exported %1 to %2").arg(title, file));
+    else
+        QMessageBox::critical(parent, title, error);
 }
 
 QLabel *makeInfoLabel(const QString &text, QWidget *parent)

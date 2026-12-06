@@ -33,6 +33,10 @@ struct ReportSection {
 };
 // "Export Report": .html or .txt by the chosen extension.
 void exportReport(QWidget *parent, const QString &title, const QString &device, const QList<ReportSection> &sections);
+// The same without dialogs (used by the dialogs and by --gui-test).
+bool writeTextFile(const QString &path, const QString &text, QString *error);
+QString reportText(const QString &title, const QString &device, const QList<ReportSection> &sections, bool html);
+bool writeReportFile(const QString &path, const QString &title, const QString &device, const QList<ReportSection> &sections, QString *error);
 
 QLabel *makeInfoLabel(const QString &text, QWidget *parent = nullptr);
 QLabel *makeWarningLabel(const QString &text, QWidget *parent = nullptr);

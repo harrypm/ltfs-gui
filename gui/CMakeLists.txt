@@ -33,6 +33,7 @@ set(CORE_SOURCES
   src/core/LtfsTools.cpp
   src/core/DriveInfo.cpp
   src/core/Platform.cpp
+  src/core/SelfTest.cpp
 )
 if(WIN32)
   list(APPEND CORE_SOURCES src/core/ScsiDeviceWin.cpp src/core/DriveEnumeratorWin.cpp)
@@ -75,6 +76,7 @@ set(APP_SOURCES
   src/app/MamTab.cpp
   src/app/SettingsTab.cpp
   src/app/LogTab.cpp
+  src/app/GuiTest.cpp
   resources/resources.qrc
 )
 if(WIN32)
@@ -106,11 +108,29 @@ endif()
 
 endif()
 
+# ------------------------------------------------------------------ cli
+# ltfs-gui-cli: every function from a console (Qt Core only, no GUI).
+add_executable(ltfs-gui-cli src/cli/main.cpp)
+target_link_libraries(ltfs-gui-cli PRIVATE ltfsgui_core)
+if(NOT MSVC)
+  target_compile_options(ltfs-gui-cli PRIVATE -Wall -Wextra)
+endif()
+include(GNUInstallDirs)
+install(TARGETS ltfs-gui-cli RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+
 # ------------------------------------------------------------------ tests
 if(LTFS_GUI_BUILD_TESTS)
   find_package(Qt6 REQUIRED COMPONENTS Test)
   enable_testing()
   add_executable(ltfs-gui-tests tests/test_core.cpp)
   target_link_libraries(ltfs-gui-tests PRIVATE ltfsgui_core Qt6::Test)
-  add_test(NAME ltfs-gui-core COMMAND ltfs-gui-tests)
+  add_test(NAME core-unit-tests COMMAND ltfs-gui-tests)
+  add_test(NAME cli-help COMMAND ltfs-gui-cli --help)
+  add_test(NAME cli-self-test COMMAND ltfs-gui-cli self-test)
+  add_test(NAME cli-usage-error COMMAND ltfs-gui-cli no-such-command)
+  set_tests_properties(cli-usage-error PROPERTIES WILL_FAIL TRUE)
+  if(LTFS_GUI_BUILD_APP)
+    add_test(NAME gui-test COMMAND ltfs-gui --gui-test)
+    set_tests_properties(gui-test PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 1800)
+  endif()
 endif()
