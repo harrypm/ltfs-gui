@@ -87,6 +87,25 @@ Choices I made (open to veto):
 - Fix: ThemeStyle::sizeFromContents(CT_TabBarTab) adds fontMetrics.descent()+2 to the tab height (gui/src/app/Theme.cpp). Verified by zooming the tab bar, light and dark.
 - Closed the running instance, copied the new exe into dist/ltfs-gui-0.1.0-windows-x64/ (same DLL set) and launched it. The portable zip and setup.exe in dist/ still hold the previous exe until packaging is re-run.
 
+## Follow-up: merge, CLI, GUI test (2026-12-06 evening)
+
+> Much cleaner, commit and push
+> merge it into my main, add CLI --> GUI load function testing and clear full CLI
+
+- Pushed qt6-port (f61bc22, 397d46a, 13c655c), then fast-forwarded master to 13c655c and pushed. GitHub CI on master: all green, including the first macOS build (gui-linux 124 s, gui-windows 198 s, gui-macos 38 s, ltfs-build x2) and the 7 legacy core build workflows.
+- New work on branch `cli-gui-test`:
+  - `ltfs-gui-cli` (gui/src/cli/main.cpp): console program, every GUI function as a command, grouped `--help`, `-d` drive resolver (index / path / LTFS devname / serial; required when several drives), `--yes` gates, `--yes-erase` for readwrite on a cartridge with data, refuses mounted drives, exit codes 0/1/2/3.
+  - `ltfs-gui --gui-test` (gui/src/app/GuiTest.cpp): loads the window, checks tabs/sub-tabs, every button connected, tab labels drawn in full (pixel ink-height check), themes + rendering, drive scan, Status/Log, file save + report export, Mount/Format state vs LTFS tools; with a drive clicks 15 read-only drive functions. Modal-dialog watchdog. Settings isolated in a temp INI.
+  - `ltfs-gui --drive X --tab NAME` opens the GUI on a drive/tab. The GUI exe attaches to the parent console only when stdout is not redirected.
+  - Core: SelfTest.cpp (shared self-test report + resolveDrive). Widgets: dialog-free writeTextFile/writeReportFile.
+  - CTest: core-unit-tests, cli-help, cli-self-test, cli-usage-error (WILL_FAIL), gui-test (offscreen). CI uses ctest on all 3 OSes. Windows packaging ships ltfs-gui-cli.exe and self-tests both from a clean PATH.
+- Verifying the label check: a geometric check, then a 1 px-tolerant pixel check, both PASSED WITHOUT the fix (false negatives). Measured: without the fix, labels with descenders are 11 of 12 px (one row clipped). The exact pixel check FAILS without the fix (names Tape Drives, Compression, Diagnostics, Settings, Log) and PASSES with it, on the Windows platform and offscreen.
+- Linux (debian:trixie, DejaVu, offscreen) first gave a false FAIL: 'Log' 10 of 12 px. The tab-bar image (LTFS_GUI_TEST_IMAGES) showed "Log" drawn in full; the thin "L" stem was antialiased to gray 108, above the ink cutoff of 100. Cutoff raised to 160 (frame lines ~191, background 226-243). Re-verified: Windows without the fix FAILS (5 labels named), with the fix PASSES (windows + offscreen), Linux PASSES (Log 12/12), ctest 5/5 on both.
+- Linux CLI smoke: list 0, info 3 (no drive), mam attrs 0, tools 1 (no ltfs), format without --yes 2, unknown option 2.
+- Linux build image with Qt deps baked in: local/ltfs-gui-build:trixie on the home server (fast reruns).
+- Windows packages rebuilt with ltfs-gui-cli.exe (ctest 5/5, both exes self-test from a clean PATH); built just before the ink-cutoff change, which only affects --gui-test.
+- Build note: this PC hit "cc1plus: out of memory" with full-parallel ninja (only ~3.8 GB commit free); `ninja -j4` works.
+
 ## Commands run (later)
 
 - Builds: `MSYSTEM=UCRT64 bash -lc "bash scratchpad/build-ucrt64.sh <dir>"`; tests `ltfs-gui-tests.exe -o file,txt` (stdout is not visible from this shell).
