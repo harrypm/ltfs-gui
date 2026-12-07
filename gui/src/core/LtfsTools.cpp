@@ -1,9 +1,13 @@
 #include "core/LtfsTools.h"
 
+#include "core/BackgroundMounts.h"
+#include "core/Platform.h"
+
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QProcess>
 #include <QRegularExpression>
 #include <QStandardPaths>
 #include <QStorageInfo>
@@ -204,10 +208,79 @@ bool ltfsProcessRunning(const QString &devName)
         }
     }
     return false;
+#elif defined(Q_OS_WIN)
+    // ltfs.exe is started in the background and recorded (BackgroundMounts)
+    for (const BackgroundMount &m : bgmount::load()) {
+        if (!m.placeholder && m.devName.compare(devName, Qt::CaseInsensitive) == 0)
+            return true;
+    }
+    return false;
 #else
-    Q_UNUSED(devName);
-    return false; // Windows: the GUI owns the ltfs.exe process; macOS: ps check not implemented
+    // macOS, the BSDs: no /proc; ask ps for every command line
+    QProcess ps;
+    ps.start(QStringLiteral("ps"), {QStringLiteral("-axww"), QStringLiteral("-o"), QStringLiteral("command=")});
+    if (!ps.waitForFinished(5000))
+        return false;
+    const QString needle = QStringLiteral("devname=%1").arg(devName);
+    for (const QString &line : QString::fromLocal8Bit(ps.readAllStandardOutput()).split(QLatin1Char('\n'))) {
+        const QString program = QFileInfo(line.section(QLatin1Char(' '), 0, 0)).fileName();
+        if (program.startsWith(QLatin1String("ltfs")) && line.contains(needle))
+            return true;
+    }
+    return false;
 #endif
+}
+
+QString ltfsMountPointOf(const DriveInfo &drive)
+{
+    auto same = [&drive](const QString &devName) {
+        return !devName.isEmpty() && (devName == drive.ltfsDevName || devName == drive.controlPath);
+    };
+    for (const MountedVolume &v : listLtfsMounts()) {
+        if (same(v.devName))
+            return v.mountPoint;
+    }
+    // Windows: mounts started in the background (by LTFS Manager or the agent)
+    for (const BackgroundMount &m : bgmount::load()) {
+        if (!m.placeholder && same(m.devName))
+            return m.mountPoint;
+    }
+    return {};
+}
+
+void markLtfsMounts(QList<DriveInfo> &drives)
+{
+    for (DriveInfo &d : drives) {
+        d.mountedAt = ltfsMountPointOf(d);
+        if (!d.mountedAt.isEmpty() && !d.accessError.isEmpty())
+            d.accessError = QStringLiteral("Mounted by LTFS at %1 (the drive tools are available again after unmounting).").arg(d.mountedAt);
+    }
+}
+
+QStringList mountPrerequisiteProblems()
+{
+    QStringList problems;
+#if defined(Q_OS_WIN)
+    if (platform::winFspInstallDir().isEmpty())
+        problems << QStringLiteral("WinFsp is not installed. Mounting a tape as a drive letter needs WinFsp: run the LTFS Manager "
+                                   "installer again, or install it from %1.").arg(QLatin1String(platform::kWinFspUrl));
+#elif defined(Q_OS_MACOS)
+    if (!QFileInfo::exists(QStringLiteral("/Library/Filesystems/macfuse.fs"))
+        && !QFileInfo::exists(QStringLiteral("/Library/Filesystems/osxfuse.fs")))
+        problems << QStringLiteral("macFUSE is not installed. Mounting needs it: https://macfuse.github.io (allow its system "
+                                   "extension in System Settings > Privacy & Security, then restart).");
+#else
+    // The LTFS core links FUSE 2 (libfuse.so.2), which mounts through the
+    // setuid helper "fusermount". Distributions name the package differently,
+    // and FUSE 3 only installs "fusermount3" on some of them.
+    if (!QFileInfo::exists(QStringLiteral("/dev/fuse")))
+        problems << QStringLiteral("/dev/fuse is missing: the kernel's FUSE module is not loaded (sudo modprobe fuse).");
+    if (QStandardPaths::findExecutable(QStringLiteral("fusermount")).isEmpty()
+        && QStandardPaths::findExecutable(QStringLiteral("fusermount"), {QStringLiteral("/bin"), QStringLiteral("/usr/bin"), QStringLiteral("/sbin"), QStringLiteral("/usr/sbin")}).isEmpty())
+        problems << QStringLiteral("fusermount was not found. LTFS mounts through FUSE 2: install its package "
+                                   "(Debian/Ubuntu: fuse3 or fuse; Fedora/RHEL: fuse; Arch: fuse2; openSUSE: fuse).");
+#endif
+    return problems;
 }
 
 QList<Command> unmountCommands(const QString &mountPoint)
@@ -216,7 +289,9 @@ QList<Command> unmountCommands(const QString &mountPoint)
     Q_UNUSED(mountPoint);
     return {};
 #elif defined(Q_OS_MACOS)
-    return {{QStringLiteral("umount"), {mountPoint}}};
+    // umount works for the mounting user; diskutil also asks Finder to let go
+    return {{QStringLiteral("umount"), {mountPoint}},
+            {QStringLiteral("diskutil"), {QStringLiteral("unmount"), mountPoint}}};
 #else
     QList<Command> cmds;
     for (const QString &tool : {QStringLiteral("fusermount3"), QStringLiteral("fusermount")}) {

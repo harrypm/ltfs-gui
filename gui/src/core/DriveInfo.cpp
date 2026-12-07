@@ -18,6 +18,13 @@ QString DriveInfo::displayName() const
     return name;
 }
 
+QString DriveInfo::accessText() const
+{
+    if (!mountedAt.isEmpty())
+        return QStringLiteral("Mounted by LTFS at %1").arg(mountedAt);
+    return accessError.isEmpty() ? QStringLiteral("OK") : accessError;
+}
+
 QString DriveInfo::key() const
 {
     return serial.isEmpty() ? controlPath : QStringLiteral("%1:%2").arg(vendor, serial);

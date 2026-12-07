@@ -2,18 +2,24 @@
 // Same core as the GUI (direct SCSI pass-through + the bundled LTFS tools).
 
 #include "core/Diagnostics.h"
+#include "core/AgentProtocol.h"
+#include "core/BackgroundMounts.h"
+#include "core/CopyEngine.h"
 #include "core/DriverSetup.h"
 #include "core/Encryption.h"
 #include "core/LtfsTools.h"
 #include "core/Platform.h"
 #include "core/ScsiDevice.h"
 #include "core/SelfTest.h"
+#include "core/Updater.h"
 
 #include <QCoreApplication>
 #include <QDir>
 #include <QElapsedTimer>
+#include <QEventLoop>
 #include <QFile>
 #include <QFileInfo>
+#include <QJsonObject>
 #include <QMap>
 #include <QProcess>
 #include <QSet>
@@ -92,8 +98,22 @@ LTFS volumes (runs the bundled ltfs / mkltfs / ltfsck)
   tools                        Which LTFS programs are found, and their version
   mounts                       Mounted LTFS volumes
   mount MOUNTPOINT [--ro] [--sync time@5|time@1|close|unmount] [--eject] [-o OPTS]
-                               Mount the cartridge (Windows: a drive letter such as X:)
+        [--device DEV] [--background]
+                               Mount the cartridge (Windows: a drive letter such as T:).
+                               --device: any LTFS device (e.g. a simulated tape with -o tape_backend=file).
+                               --background (Windows): keep it mounted after this command, as LTFS Manager does
   unmount MOUNTPOINT           Unmount and wait until LTFS has written the index
+  agent [status]               Windows: the agent that keeps the drive letter in Explorer with the drive's
+                               status and mounts LTFS cartridges when loaded (also after a reboot)
+  agent mount [--ro] [--sync S] [-o OPTS] | unmount | eject | auto on|off
+  agent install | uninstall | start | stop
+                               install: start it at every logon (Administrator)
+  drive-icon [LETTER] [--restore]
+                               Windows: LTFS Manager's icon and the tape's name for a drive letter in
+                               Explorer (replaces e.g. HPE StoreOpen's; --restore puts it back). Administrator
+  copy SOURCE... FOLDER [--no-verify] [--overwrite newer|skip|all]
+                               Copy files/folders on or off a tape, one file at a time, verified,
+                               with each file's seek and transfer time (the Browser tab's copier)
   format --yes [--serial ABC123] [--name NAME] [--block-size N] [--no-compression] [--force]
   unformat --yes [--force]     Remove the LTFS partitions
   check [--deep] [--salvage]   Check and repair the volume (ltfsck)
@@ -102,6 +122,12 @@ LTFS volumes (runs the bundled ltfs / mkltfs / ltfsck)
 
 Other
   self-test                    Platform support, drives and LTFS programs found
+  update [check] [--pre]       Is a newer LTFS Manager published? One request to api.github.com;
+                               --pre also counts pre-release versions
+  update download [--dir DIR] [--kind installer|portable|appimage|mac] [--force]
+                               Fetch the package for this copy (or another kind) and verify its SHA-256
+  update install               Download, verify and start the update (Windows setup program, portable
+                               folder unpacked next to this one, new AppImage, macOS disk image)
   help | --help                This text
   version | --version
 
@@ -137,7 +163,8 @@ bool parseArgs(const QStringList &argv, Args *args, QString *error)
         {QStringLiteral("--key"), QStringLiteral("key")}, {QStringLiteral("--key-file"), QStringLiteral("key-file")},
         {QStringLiteral("--dki"), QStringLiteral("dki")}, {QStringLiteral("--write"), QStringLiteral("write")},
         {QStringLiteral("--read"), QStringLiteral("read")}, {QStringLiteral("--scope"), QStringLiteral("scope")},
-        {QStringLiteral("--algorithm"), QStringLiteral("algorithm")},
+        {QStringLiteral("--algorithm"), QStringLiteral("algorithm")}, {QStringLiteral("--device"), QStringLiteral("device")}, {QStringLiteral("--overwrite"), QStringLiteral("overwrite")},
+        {QStringLiteral("--dir"), QStringLiteral("dir")}, {QStringLiteral("--kind"), QStringLiteral("kind")},
     };
     static const QMap<QString, QString> flagOptions = {
         {QStringLiteral("-y"), QStringLiteral("yes")}, {QStringLiteral("--yes"), QStringLiteral("yes")},
@@ -148,7 +175,8 @@ bool parseArgs(const QStringList &argv, Args *args, QString *error)
         {QStringLiteral("--hex"), QStringLiteral("hex")}, {QStringLiteral("--decimal"), QStringLiteral("decimal")},
         {QStringLiteral("-h"), QStringLiteral("help")}, {QStringLiteral("--help"), QStringLiteral("help")},
         {QStringLiteral("-V"), QStringLiteral("version")}, {QStringLiteral("--version"), QStringLiteral("version")},
-        {QStringLiteral("--clear-on-unload"), QStringLiteral("clear-on-unload")},
+        {QStringLiteral("--clear-on-unload"), QStringLiteral("clear-on-unload")}, {QStringLiteral("--background"), QStringLiteral("background")}, {QStringLiteral("--no-verify"), QStringLiteral("no-verify")}, {QStringLiteral("--restore"), QStringLiteral("restore")},
+        {QStringLiteral("--pre"), QStringLiteral("pre")},
     };
     for (int i = 0; i < argv.size(); ++i) {
         QString a = argv[i];
@@ -207,6 +235,10 @@ private:
     int cmdTools();
     int cmdDriver();
     int cmdEncryption();
+    int cmdCopy();
+    int cmdDriveIcon();
+    int cmdAgent();
+    int cmdUpdate();
     int cmdMounts();
     int cmdMount();
     int cmdUnmount();
@@ -241,6 +273,7 @@ bool Cli::needYes(const QString &what)
 bool Cli::pickDrive()
 {
     m_drives = enumerateDrives();
+    markLtfsMounts(m_drives);
     QString error;
     if (!resolveDrive(m_drives, m_args.value(QStringLiteral("drive")), &m_drive, &error)) {
         warn(error);
@@ -305,6 +338,7 @@ int Cli::cmdList()
 {
     QStringList notes;
     m_drives = enumerateDrives(&notes);
+    markLtfsMounts(m_drives);
     for (const QString &n : notes)
         say(QStringLiteral("# %1").arg(n));
     if (m_drives.isEmpty()) {
@@ -551,6 +585,7 @@ int Cli::cmdDriver()
     // driver install   : install it for the chosen (or only driverless) drive
     const bool install = m_args.positional.value(1) == QLatin1String("install");
     m_drives = enumerateDrives();
+    markLtfsMounts(m_drives);
     if (m_drives.isEmpty()) {
         warn(QStringLiteral("No tape drives found."));
         return NoDrive;
@@ -593,6 +628,215 @@ int Cli::cmdDriver()
     const driversetup::Result r = driversetup::installBuiltInDriver(d.pnpInstanceId);
     (r.ok ? say : warn)(r.message);
     return r.ok ? Ok : Failed;
+}
+
+int Cli::cmdUpdate()
+{
+    // update [check] | download | install   [--pre] [--kind installer|portable|appimage|mac] [--dir DIR]
+    const QString sub = m_args.positional.value(1, QStringLiteral("check")).toLower();
+    if (sub != QLatin1String("check") && sub != QLatin1String("download") && sub != QLatin1String("install")) {
+        warn(QStringLiteral("update needs: check, download or install"));
+        return Usage;
+    }
+    update::InstallKind kind = update::installKind();
+    if (!m_args.value(QStringLiteral("kind")).isEmpty() && !update::installKindFromName(m_args.value(QStringLiteral("kind")), &kind)) {
+        warn(QStringLiteral("--kind is one of: installer, portable, appimage, mac"));
+        return Usage;
+    }
+    update::Updater updater;
+    QEventLoop loop;
+    update::CheckResult result;
+    QObject::connect(&updater, &update::Updater::checked, &loop, [&](const update::CheckResult &r) {
+        result = r;
+        loop.quit();
+    });
+    updater.check(m_args.flag(QStringLiteral("pre")));
+    loop.exec();
+    (result.ok ? say : warn)(result.summary());
+    if (!result.ok)
+        return Failed;
+    say(QStringLiteral("This copy: %1 (%2, %3)").arg(result.current, update::installKindName(kind), update::cpuArchitecture()));
+    if (!result.latest.isValid())
+        return sub == QLatin1String("check") ? Ok : Failed;
+    const update::Asset asset = update::pickAsset(result.latest, kind, update::cpuArchitecture());
+    say(QStringLiteral("Release page: %1").arg(result.latest.page.toString()));
+    say(asset.isValid() ? QStringLiteral("Package for this copy: %1 (%2 bytes)").arg(asset.name).arg(asset.size)
+                        : QStringLiteral("Package for this copy: none in the release (%1: update it the way it was installed)")
+                              .arg(update::installKindText(kind)));
+    if (sub == QLatin1String("check"))
+        return Ok;
+    if (!result.updateAvailable && !m_args.flag(QStringLiteral("force"))) {
+        say(QStringLiteral("Nothing newer to %1 (--force fetches the latest release anyway).").arg(sub));
+        return Ok;
+    }
+    if (!asset.isValid())
+        return Failed;
+    const QString directory = m_args.value(QStringLiteral("dir"), update::defaultDownloadDirectory(kind));
+    if (sub == QLatin1String("install")) {
+        const QStringList blockers = update::installBlockers(kind, asset.name, directory);
+        if (!blockers.isEmpty()) {
+            warn(blockers.join(QLatin1Char('\n')));
+            return Failed;
+        }
+    }
+    bool ok = false;
+    QString path, sha256, message;
+    QObject::connect(&updater, &update::Updater::downloaded, &loop, [&](bool o, const QString &p, const QString &s, const QString &m) {
+        ok = o;
+        path = p;
+        sha256 = s;
+        message = m;
+        loop.quit();
+    });
+    int lastTenth = -1;
+    QObject::connect(&updater, &update::Updater::downloadProgress, &loop, [&](qint64 received, qint64 total) {
+        const int tenth = total > 0 ? static_cast<int>(received * 10 / total) : -1;
+        if (tenth > lastTenth) {
+            lastTenth = tenth;
+            say(QStringLiteral("  %1%  %2 of %3 bytes").arg(tenth * 10).arg(received).arg(total));
+        }
+    });
+    say(QStringLiteral("Downloading %1 to %2").arg(asset.url.toString(), QDir::toNativeSeparators(directory)));
+    updater.download(result.latest, asset, directory);
+    loop.exec();
+    (ok ? say : warn)(message);
+    if (!ok)
+        return Failed;
+    if (sub == QLatin1String("download"))
+        return Ok;
+    const update::InstallResult r = update::install(path, kind, sha256);
+    (r.ok ? say : warn)(r.message);
+    if (r.ok && !r.startProgram.isEmpty())
+        say(QStringLiteral("Start it with: %1").arg(QDir::toNativeSeparators(r.startProgram)));
+    return r.ok ? Ok : Failed;
+}
+
+int Cli::cmdAgent()
+{
+    // agent [status] | mount [--ro] [--sync S] [-o OPTS] | unmount | eject | auto on|off
+    //       | install | uninstall | start | stop
+    const QString sub = m_args.positional.value(1, QStringLiteral("status")).toLower();
+    QString message;
+    if (sub == QLatin1String("install")) {
+        const QString exe = QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("ltfs-gui-agent.exe"));
+        if (!QFile::exists(exe)) {
+            warn(QStringLiteral("ltfs-gui-agent.exe is not next to ltfs-gui-cli."));
+            return Failed;
+        }
+        const bool ok = agent::installLogonTask(exe, &message);
+        (ok ? say : warn)(message);
+        if (ok && agent::startNow(&message))
+            say(message);
+        return ok ? Ok : Failed;
+    }
+    if (sub == QLatin1String("uninstall")) {
+        agent::call(QJsonObject{{QStringLiteral("cmd"), QStringLiteral("quit")}}, nullptr);
+        const bool ok = agent::removeLogonTask(&message);
+        (ok ? say : warn)(message);
+        return ok ? Ok : Failed;
+    }
+    if (sub == QLatin1String("start")) {
+        const bool ok = agent::startNow(&message);
+        (ok ? say : warn)(message);
+        return ok ? Ok : Failed;
+    }
+    QJsonObject request;
+    if (sub == QLatin1String("status"))
+        request = {{QStringLiteral("cmd"), QStringLiteral("status")}};
+    else if (sub == QLatin1String("stop"))
+        request = {{QStringLiteral("cmd"), QStringLiteral("quit")}};
+    else if (sub == QLatin1String("mount"))
+        request = {{QStringLiteral("cmd"), QStringLiteral("mount")}, {QStringLiteral("readOnly"), m_args.flag(QStringLiteral("ro"))},
+                   {QStringLiteral("sync"), m_args.value(QStringLiteral("sync"), QStringLiteral("time@5"))},
+                   {QStringLiteral("options"), m_args.value(QStringLiteral("options"))}};
+    else if (sub == QLatin1String("unmount") || sub == QLatin1String("eject"))
+        request = {{QStringLiteral("cmd"), sub}};
+    else if (sub == QLatin1String("auto"))
+        request = {{QStringLiteral("cmd"), QStringLiteral("auto")}, {QStringLiteral("on"), m_args.positional.value(2) != QLatin1String("off")}};
+    else {
+        warn(QStringLiteral("agent needs: status, mount, unmount, eject, auto on|off, install, uninstall, start or stop"));
+        return Usage;
+    }
+    QJsonObject reply;
+    if (!agent::call(request, &reply, &message, sub == QLatin1String("status") ? 3000 : 30000)) {
+        warn(message);
+        return Failed;
+    }
+    if (sub == QLatin1String("stop")) {
+        say(QStringLiteral("Agent stopped (a mounted tape stays mounted)."));
+        return Ok;
+    }
+    say(QStringLiteral("%1 %2").arg(reply.value(QStringLiteral("letter")).toString(), reply.value(QStringLiteral("text")).toString()));
+    say(QStringLiteral("  state %1, device %2, barcode %3, auto-mount %4")
+            .arg(reply.value(QStringLiteral("state")).toString(), reply.value(QStringLiteral("device")).toString(),
+                 reply.value(QStringLiteral("barcode")).toString(),
+                 reply.value(QStringLiteral("autoMount")).toBool() ? QStringLiteral("on") : QStringLiteral("off")));
+    return Ok;
+}
+
+int Cli::cmdDriveIcon()
+{
+    // drive-icon LETTER [--restore]: Explorer icon and name for a tape drive letter
+    const QString letter = m_args.positional.value(1, QStringLiteral("T:"));
+    QString message;
+    bool ok;
+    if (m_args.flag(QStringLiteral("restore"))) {
+        ok = bgmount::restoreDriveLetterIcon(letter, &message);
+    } else {
+        const QString icon = QDir::toNativeSeparators(QCoreApplication::applicationDirPath() + QStringLiteral("/ltfs-gui.exe")) + QStringLiteral(",0");
+        ok = bgmount::claimDriveLetterIcon(letter, icon, &message);
+    }
+    (ok ? say : warn)(message);
+    return ok ? Ok : Failed;
+}
+
+int Cli::cmdCopy()
+{
+    // copy SOURCE... DESTINATION_FOLDER: the Browser tab's copier
+    const QStringList paths = m_args.positional.mid(1);
+    if (paths.size() < 2) {
+        warn(QStringLiteral("Usage: copy SOURCE... DESTINATION_FOLDER [--no-verify] [--overwrite newer|skip|all]"));
+        return Usage;
+    }
+    CopyOptions options;
+    options.verify = !m_args.flag(QStringLiteral("no-verify"));
+    const QString overwrite = m_args.value(QStringLiteral("overwrite"), QStringLiteral("newer")).toLower();
+    if (overwrite == QLatin1String("skip"))
+        options.overwrite = CopyOptions::Skip;
+    else if (overwrite == QLatin1String("all"))
+        options.overwrite = CopyOptions::Always;
+    else if (overwrite != QLatin1String("newer")) {
+        warn(QStringLiteral("--overwrite takes newer, skip or all"));
+        return Usage;
+    }
+    CopyEngine engine;
+    engine.configure(paths.mid(0, paths.size() - 1), paths.last(), options);
+    int failedCount = 0;
+    QObject::connect(&engine, &CopyEngine::message, [](const QString &t) { warn(t); });
+    QObject::connect(&engine, &CopyEngine::planned, [](int files, qint64 bytes) {
+        say(QStringLiteral("%1 files, %2 MiB").arg(files).arg(bytes / 1048576.0, 0, 'f', 1));
+    });
+    QObject::connect(&engine, &CopyEngine::fileFinished, [&failedCount](int, const CopyResult &r) {
+        if (r.skipped) {
+            say(QStringLiteral("  skip     %1 (exists)").arg(QDir::toNativeSeparators(r.source)));
+            return;
+        }
+        if (!r.ok) {
+            ++failedCount;
+            warn(QStringLiteral("  FAILED   %1: %2").arg(QDir::toNativeSeparators(r.source), r.error));
+            return;
+        }
+        say(QStringLiteral("  copied   %1  %2 MiB  seek %3 s  transfer %4 s  %5 MiB/s%6")
+                .arg(QDir::toNativeSeparators(r.source)).arg(r.bytes / 1048576.0, 0, 'f', 1)
+                .arg(r.seekSeconds, 0, 'f', 3).arg(r.transferSeconds, 0, 'f', 2)
+                .arg(r.bytesPerSecond() / 1048576.0, 0, 'f', 1)
+                .arg(r.verified ? QStringLiteral("  verified (%1 s)").arg(r.verifySeconds, 0, 'f', 2) : QString()));
+    });
+    QObject::connect(&engine, &CopyEngine::finished, [](int copied, int failed, int skipped, bool) {
+        say(QStringLiteral("%1 copied, %2 skipped, %3 failed").arg(copied).arg(skipped).arg(failed));
+    });
+    engine.run();
+    return failedCount ? Failed : Ok;
 }
 
 int Cli::cmdEncryption()
@@ -704,7 +948,16 @@ int Cli::cmdTools()
     p.setProcessChannelMode(QProcess::MergedChannels);
     p.start(t.ltfs, {QStringLiteral("-V")});
     p.waitForFinished(30000);
-    say(QStringLiteral("Version: %1").arg(QString::fromLocal8Bit(p.readAll()).trimmed().section(QLatin1Char('\n'), 0, 1)));
+    // the version is the line that says so; warnings (e.g. LTFS9015W about the locale) may come first
+    const QStringList lines = QString::fromLocal8Bit(p.readAll()).split(QLatin1Char('\n'), Qt::SkipEmptyParts);
+    QString version = lines.isEmpty() ? QStringLiteral("unknown (no output)") : lines.last().trimmed();
+    for (const QString &line : lines) {
+        if (line.contains(QLatin1String("version"), Qt::CaseInsensitive)) {
+            version = line.trimmed();
+            break;
+        }
+    }
+    say(QStringLiteral("Version: %1").arg(version));
     return Ok;
 }
 
@@ -730,12 +983,17 @@ int Cli::cmdMount()
         warn(QStringLiteral("ltfs not found (searched: %1)").arg(t.searchedIn));
         return Failed;
     }
-    if (!pickDrive())
-        return NoDrive;
-    if (refuseIfMounted())
-        return Failed;
+    // --device: any LTFS device name as given (a drive path, a serial, or a
+    // simulated tape folder with -o tape_backend=file), no drive lookup
+    const QString device = m_args.value(QStringLiteral("device"));
+    if (device.isEmpty()) {
+        if (!pickDrive())
+            return NoDrive;
+        if (refuseIfMounted())
+            return Failed;
+    }
     MountOptions o;
-    o.devName = m_drive.ltfsDevName;
+    o.devName = device.isEmpty() ? m_drive.ltfsDevName : device;
     o.mountPoint = point;
     o.readOnly = m_args.flag(QStringLiteral("ro"));
     o.syncType = m_args.value(QStringLiteral("sync"), QStringLiteral("time@5"));
@@ -744,8 +1002,48 @@ int Cli::cmdMount()
 #ifdef Q_OS_WIN
     // elevated: a global drive letter, or Explorer (not elevated) cannot see it
     o.globalDriveLetter = platform::isElevated();
-    say(QStringLiteral("ltfs.exe runs in this console while the volume is mounted; press Ctrl+C to unmount (LTFS writes its index first)."));
+    if (m_args.flag(QStringLiteral("background"))) {
+        // like LTFS Manager: ltfs.exe detached, the mount outlives this command
+        BackgroundMount started;
+        QString error;
+        const QStringList args = mountArguments(o);
+        say(QStringLiteral("$ %1 %2").arg(t.ltfs, args.join(QLatin1Char(' '))));
+        if (!bgmount::start(t.ltfs, args, point, o.devName, &started, &error)) {
+            warn(QStringLiteral("ltfs.exe did not start: %1").arg(error));
+            return Failed;
+        }
+        QElapsedTimer clock;
+        clock.start();
+        while (!QFileInfo::exists(point + QStringLiteral("/"))) {
+            if (!bgmount::alive(started.pid)) {
+                bgmount::remove(point);
+                warn(QStringLiteral("ltfs did not mount %1. Log %2:").arg(point, started.logFile));
+                QFile log(started.logFile);
+                if (log.open(QIODevice::ReadOnly | QIODevice::Text)) {
+                    const QStringList lines = QString::fromLocal8Bit(log.readAll()).split(QLatin1Char('\n'), Qt::SkipEmptyParts);
+                    for (const QString &l : lines.mid(qMax(0, int(lines.size()) - 12)))
+                        warn(QStringLiteral("  ") + l.trimmed());
+                }
+                return Failed;
+            }
+            if (clock.elapsed() > 15 * 60 * 1000) {
+                warn(QStringLiteral("%1 has not appeared after 15 minutes (ltfs.exe %2 is still running; log %3).")
+                         .arg(point).arg(started.pid).arg(started.logFile));
+                return Failed;
+            }
+            QThread::msleep(250);
+        }
+        say(QStringLiteral("%1 mounted in %2 s (ltfs.exe %3, log %4). It stays mounted; 'ltfs-gui-cli unmount %1' unmounts it.")
+                .arg(point).arg(clock.elapsed() / 1000).arg(started.pid).arg(started.logFile));
+        return Ok;
+    }
+    say(QStringLiteral("ltfs.exe runs in this console while the volume is mounted; press Ctrl+C to unmount (LTFS writes its index first). "
+                       "Add --background to keep it mounted after this command."));
 #else
+    // Linux and macOS: ltfs puts itself in the background once the volume is
+    // mounted, so the mount always outlives this command (--background is implied).
+    for (const QString &problem : mountPrerequisiteProblems())
+        warn(problem);
     if (!QDir().mkpath(point)) {
         warn(QStringLiteral("Cannot create %1").arg(point));
         return Failed;
@@ -757,8 +1055,34 @@ int Cli::cmdMount()
 int Cli::cmdUnmount()
 {
 #ifdef Q_OS_WIN
-    warn(QStringLiteral("On Windows, press Ctrl+C in the console running 'mount', or use Unmount in LTFS Manager."));
-    return Usage;
+    const QString point = m_args.positional.value(1);
+    BackgroundMount found;
+    for (const BackgroundMount &m : bgmount::load()) {
+        if (m.mountPoint.compare(point, Qt::CaseInsensitive) == 0)
+            found = m;
+    }
+    if (!found.pid) {
+        warn(QStringLiteral("%1 is not a background mount of LTFS Manager. For 'mount' without --background, press Ctrl+C in its console.")
+                 .arg(point.isEmpty() ? QStringLiteral("(no mount point given)") : point));
+        return point.isEmpty() ? Usage : Failed;
+    }
+    say(QStringLiteral("Unmounting %1 (ltfs.exe %2): LTFS writes the index first if anything changed...").arg(point).arg(found.pid));
+    if (!bgmount::interrupt(found.pid)) {
+        warn(QStringLiteral("Could not send Ctrl+C to ltfs.exe %1.").arg(found.pid));
+        return Failed;
+    }
+    QElapsedTimer clock;
+    clock.start();
+    while (bgmount::alive(found.pid)) {
+        if (clock.elapsed() > 30 * 60 * 1000) {
+            warn(QStringLiteral("ltfs.exe still running after 30 minutes."));
+            return Failed;
+        }
+        QThread::msleep(500);
+    }
+    bgmount::remove(point);
+    say(QStringLiteral("Done in %1 s; %2 is unmounted and the drive is free.").arg(clock.elapsed() / 1000).arg(point));
+    return Ok;
 #else
     const QString point = QDir::cleanPath(m_args.positional.value(1));
     if (point.isEmpty() || point == QLatin1String(".")) {
@@ -967,6 +1291,10 @@ int Cli::run()
     if (cmd == QLatin1String("tools")) return cmdTools();
     if (cmd == QLatin1String("driver")) return cmdDriver();
     if (cmd == QLatin1String("encryption")) return cmdEncryption();
+    if (cmd == QLatin1String("copy")) return cmdCopy();
+    if (cmd == QLatin1String("drive-icon")) return cmdDriveIcon();
+    if (cmd == QLatin1String("agent")) return cmdAgent();
+    if (cmd == QLatin1String("update")) return cmdUpdate();
     if (cmd == QLatin1String("mounts")) return cmdMounts();
     if (cmd == QLatin1String("mount")) return cmdMount();
     if (cmd == QLatin1String("unmount")) return cmdUnmount();

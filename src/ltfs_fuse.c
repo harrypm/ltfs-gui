@@ -109,6 +109,42 @@ static inline struct ltfs_timespec ltfs_from_fuse_timespec(const struct fuse_tim
 	r.tv_nsec = (long)t->tv_nsec;
 	return r;
 }
+
+/*
+ * Windows passes extended attribute (EA) names in upper case, while LTFS's
+ * virtual attributes are case sensitive ("ltfs.startblock"). Map an "LTFS."
+ * name back to its LTFS spelling so programs can read file positions,
+ * times and volume details. Other names pass through unchanged.
+ */
+static const char *_win_xattr_name(const char *name)
+{
+	static const char *const names[] = {
+		"ltfs.accessTime", "ltfs.backupTime", "ltfs.changeTime", "ltfs.commitMessage", "ltfs.createTime",
+		"ltfs.driveEncryptionMethod", "ltfs.driveEncryptionState", "ltfs.fileUID", "ltfs.indexCreator",
+		"ltfs.indexGeneration", "ltfs.indexLocation", "ltfs.indexPrevious", "ltfs.indexTime", "ltfs.indexVersion",
+		"ltfs.labelCreator", "ltfs.labelVersion", "ltfs.mamApplicationFormatVersion", "ltfs.mamApplicationVendor",
+		"ltfs.mamApplicationVersion", "ltfs.mamBarcode", "ltfs.mediaBeginningMediumPasses",
+		"ltfs.mediaDataPartitionAvailableSpace", "ltfs.mediaDataPartitionTotalCapacity", "ltfs.mediaDatasetsRead",
+		"ltfs.mediaDatasetsWritten", "ltfs.mediaEfficiency", "ltfs.mediaEncrypted",
+		"ltfs.mediaIndexPartitionAvailableSpace", "ltfs.mediaIndexPartitionTotalCapacity", "ltfs.mediaLoads",
+		"ltfs.mediaMBRead", "ltfs.mediaMBWritten", "ltfs.mediaMiddleMediumPasses", "ltfs.mediaPermanentReadErrors",
+		"ltfs.mediaPermanentWriteErrors", "ltfs.mediaPool.additionalInfo", "ltfs.mediaPool.name",
+		"ltfs.mediaPreviousPermanentReadErrors", "ltfs.mediaPreviousPermanentWriteErrors",
+		"ltfs.mediaRecoveredReadErrors", "ltfs.mediaRecoveredWriteErrors", "ltfs.mediaStorageAlert",
+		"ltfs.modifyTime", "ltfs.partition", "ltfs.partitionMap", "ltfs.policyAllowUpdate", "ltfs.policyExists",
+		"ltfs.policyMaxFileSize", "ltfs.softwareFormatSpec", "ltfs.softwareProduct", "ltfs.softwareVendor",
+		"ltfs.softwareVersion", "ltfs.spannedFileOffset", "ltfs.startblock", "ltfs.sync", "ltfs.vendor",
+		"ltfs.volumeBlocksize", "ltfs.volumeCompression", "ltfs.volumeFormatTime", "ltfs.volumeLockState",
+		"ltfs.volumeName", "ltfs.volumeSerial", "ltfs.volumeUUID",
+	};
+	if (!name || _strnicmp(name, "ltfs.", 5) != 0)
+		return name;
+	for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); ++i) {
+		if (_stricmp(name, names[i]) == 0)
+			return names[i];
+	}
+	return name;
+}
 #endif
 
 #define FUSE_REQ_ENTER(r)   REQ_NUMBER(REQ_STAT_ENTER, REQ_FUSE, r)
@@ -1063,6 +1099,10 @@ int ltfs_fuse_getxattr(const char *path, const char *name, char *value, size_t s
 	}
 #endif /* __APPLE__ */
 
+#if defined(mingw_PLATFORM) && defined(FSP_FUSE_API)
+	/* Windows hands extended attribute names over in upper case */
+	name = _win_xattr_name(name);
+#endif
 	ret = ltfs_fsops_getxattr(path, name, value, size, &id, priv->data);
 
 	ltfs_request_trace(FUSE_REQ_EXIT(REQ_GETXATTR), ret, id.uid);
@@ -1284,3 +1324,53 @@ struct fuse_operations ltfs_ops = {
 	.flag_nullpath_ok = 1,
 #endif
 };
+
+#if defined(mingw_PLATFORM) && defined(FSP_FUSE_API)
+/*
+ * Read-only mounts on Windows. LTFS makes a mount read-only with the FUSE
+ * option "ro", which the Linux kernel enforces; WinFsp has no such option and
+ * passes writes through. These stand in for every call that changes the
+ * volume, so a read-only mount (asked for, or a write-protected cartridge)
+ * stays unchanged on tape.
+ */
+static int _ro_utimens(const char *p, const struct fuse_timespec tv[2]) { (void)p; (void)tv; return -EROFS; }
+static int _ro_chmod(const char *p, fuse_mode_t m) { (void)p; (void)m; return -EROFS; }
+static int _ro_chown(const char *p, fuse_uid_t u, fuse_gid_t g) { (void)p; (void)u; (void)g; return -EROFS; }
+static int _ro_create(const char *p, fuse_mode_t m, struct fuse_file_info *fi) { (void)p; (void)m; (void)fi; return -EROFS; }
+static int _ro_truncate(const char *p, fuse_off_t s) { (void)p; (void)s; return -EROFS; }
+static int _ro_ftruncate(const char *p, fuse_off_t s, struct fuse_file_info *fi) { (void)p; (void)s; (void)fi; return -EROFS; }
+static int _ro_path(const char *p) { (void)p; return -EROFS; }
+static int _ro_rename(const char *a, const char *b) { (void)a; (void)b; return -EROFS; }
+static int _ro_mkdir(const char *p, fuse_mode_t m) { (void)p; (void)m; return -EROFS; }
+static int _ro_write(const char *p, const char *b, size_t n, fuse_off_t o, struct fuse_file_info *fi)
+{ (void)p; (void)b; (void)n; (void)o; (void)fi; return -EROFS; }
+static int _ro_setxattr(const char *p, const char *n, const char *v, size_t s, int f)
+{ (void)p; (void)n; (void)v; (void)s; (void)f; return -EROFS; }
+static int _ro_removexattr(const char *p, const char *n) { (void)p; (void)n; return -EROFS; }
+static int _ro_symlink(const char *a, const char *b) { (void)a; (void)b; return -EROFS; }
+static int _ro_open(const char *p, struct fuse_file_info *fi)
+{
+	if ((fi->flags & O_ACCMODE) != O_RDONLY || (fi->flags & (O_TRUNC | O_APPEND)))
+		return -EROFS;
+	return ltfs_fuse_open(p, fi);
+}
+
+void ltfs_fuse_make_read_only(struct fuse_operations *ops)
+{
+	ops->utimens = _ro_utimens;
+	ops->chmod = _ro_chmod;
+	ops->chown = _ro_chown;
+	ops->create = _ro_create;
+	ops->truncate = _ro_truncate;
+	ops->ftruncate = _ro_ftruncate;
+	ops->unlink = _ro_path;
+	ops->rmdir = _ro_path;
+	ops->rename = _ro_rename;
+	ops->mkdir = _ro_mkdir;
+	ops->write = _ro_write;
+	ops->setxattr = _ro_setxattr;
+	ops->removexattr = _ro_removexattr;
+	ops->symlink = _ro_symlink;
+	ops->open = _ro_open;
+}
+#endif

@@ -218,7 +218,7 @@ void EncryptionTab::apply()
     }
     m_ctx.jobs->run(QStringLiteral("Set encryption"), *drive, [s](TapeDrive &tape, const Reporter &out) {
         return diag::applyEncryption(tape, s, out);
-    }, [this](const QString &l) { m_output->appendLine(l); }, [this, s](bool ok) {
+    }, [this](const QString &l) { m_output->appendLine(l); }, [s](bool ok) {
         AppLog::log(QStringLiteral("Encryption %1: encrypt %2, decrypt %3%4").arg(ok ? QStringLiteral("set") : QStringLiteral("not set"))
                         .arg(s.encryptionMode).arg(s.decryptionMode)
                         .arg(s.key.isEmpty() ? QString() : QStringLiteral(", key %1").arg(enc::keyFingerprint(s.key))));

@@ -20,7 +20,7 @@ bool ScsiDevice::platformSupported()
 QString ScsiDevice::platformNote()
 {
     return QStringLiteral("This platform has no direct tape drive access yet: drive tools are unavailable. "
-                          "LTFS mount/format still work through the bundled ltfs tools.");
+                          "Mount, format and check still work where the ltfs programs are installed (Settings names the folder).");
 }
 
 } // namespace ltfsgui

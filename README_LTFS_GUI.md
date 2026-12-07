@@ -8,27 +8,35 @@ The app talks to drives directly with SCSI commands (pass-through), so it needs 
 
 | | Linux | Windows | macOS |
 |---|---|---|---|
-| Find drives | sysfs (`st` and `sg`) | tape class driver (`\\.\TapeN`) and SCSI adapters | not yet |
-| Drive tools (info, status, MAM, compression, diagnostics) | SG_IO on `/dev/sgN` | `IOCTL_SCSI_PASS_THROUGH_DIRECT` | not yet (IOKit planned) |
-| Mount, format, check (LTFS core) | yes (FUSE) | LTFS core ported (WinFsp, drive letters); works with a simulated tape, tape drives need the Windows SCSI backend (in development) | needs macFUSE; packaging in progress |
+| Find drives | sysfs (`st` and `sg`) | tape class driver (`\\.\TapeN`), SCSI adapters, and drives that still lack a driver | I/O Registry (listed, with the name LTFS uses) |
+| Drive tools (info, status, MAM, compression, encryption, diagnostics) | SG_IO on `/dev/sgN` | `IOCTL_SCSI_PASS_THROUGH_DIRECT` | not yet (IOKit SCSITask planned) |
+| Mount, format, check (LTFS core) | yes (FUSE 2) | yes: this repository's core with a Windows SCSI backend, mounted as a drive letter through WinFsp | the core builds with macFUSE; not packaged yet |
+| File browser and copier | yes | yes | yes |
+| Explorer agent (drive status, mount on load and after a restart) | n/a | yes | n/a |
+| Packages | build from source ([distributions](docs/PLATFORMS.md)) | portable zip and setup program | build from source |
+| Update check | yes (opens the release page) | yes (portable and setup program update themselves) | yes (opens the release page) |
+
+[docs/PLATFORMS.md](docs/PLATFORMS.md) has the details per platform: tested distributions and their packages, FUSE, device permissions, and what is still missing.
 
 ## Tabs
 
 - **Tape Drives**: every tape drive with generation, serial, firmware and device paths. Drive Info, Load, Eject and Rewind.
 - **Mount/Unmount**: mounts a cartridge with `ltfs` (Linux: a folder under `~/LTFS`; Windows: a drive letter). It also sets when the index is written, read-only and eject-on-unmount. After an unmount the app waits for LTFS to finish writing the index before the drive can be used again.
+- **Browser**: this computer on the left, a mounted tape on the right, with a tape-safe copier between them: one file at a time in large blocks, into a temporary name that becomes the real name only when the file is complete, file times kept, existing files skipped or replaced, and each copy read back and checked (SHA-256). For every file it shows the seek (time until the first data arrived: on tape, positioning plus the first read) and the transfer time, with progress, speed and time left; Pause and Cancel stop between blocks. The same copier is `ltfs-gui-cli copy`.
+- **Encryption**: LTO hardware encryption (AES-256-GCM): what the drive supports, the current modes, and whether the block at the tape position is encrypted; set the writing and reading modes and the key (generate, load, save; hex or the LTFS base64 form), a key identifier, and clear the key. Shows the matching LTFS mount options.
 - **Compression**: shows and sets the drive's hardware compression (on or off; LTO has no compression levels).
 - **Format & Check**: `mkltfs` (tape serial, volume name, block size, compression), unformat, and `ltfsck` check, deep recovery, rollback points and rollback.
 - **Status**: app, OS, LTFS core and drive summary.
 - **Diagnostics**: drive and tape status, position, hardware and firmware information, log pages, error counters, TapeAlert, cleaning status, seek test, load/unload test, and a read/write test that refuses to overwrite a cartridge holding data unless you type ERASE. Results can be saved or exported as HTML.
 - **MAM**: reads any cartridge-memory attribute (device, medium and host groups, per partition); writes host attributes (08xxh) with read-back; summary, full dump, space usage and validation.
-- **Settings**: System, Light or Dark theme; a different LTFS core folder; status-bar polling.
+- **Settings**: System, Light or Dark theme; a different LTFS core folder; status-bar polling; updates; on Windows also Administrator rights and the Explorer agent.
 - **Log**: everything the app did, also kept in a log file.
 
 The drive chosen at the top of the window is used by every tab. The status bar shows the loaded cartridge (generation, barcode, volume name), checked every 5 seconds while the drive is idle.
 
 ## Permissions
 
-- **Linux**: your user needs read/write access to `/dev/sg*` for the drive. On most distributions that is the `tape` group: `sudo usermod -aG tape $USER`, then log out and in.
+- **Linux**: your user needs read/write access to `/dev/sg*` for the drive. On most distributions that is the `tape` group: `sudo usermod -aG tape $USER`, then log out and in. Where the drive's `/dev/sg*` node belongs to another group, or does not exist because the `sg` module is not loaded, the app says so; `packaging/linux` has a udev rule and a modules-load file for both ([details](docs/PLATFORMS.md)).
 - **Windows**: direct drive commands need Administrator rights. Use **Restart as Administrator** in the toolbar. A drive in use by another program (for example the HPE StoreOpen LTFS service) cannot be opened until that program releases it.
 
 ## Windows: LTFS core and WinFsp
@@ -41,6 +49,12 @@ The installer installs WinFsp when it is missing (the WinFsp installer is also i
 
 On Windows, `ltfs.exe` labels the drive letter with the tape's volume name, reports the file system as LTFS, and gives the files to the account that mounted the tape. Unmount by stopping `ltfs.exe` with Ctrl+C (the app does this for tapes it mounted); LTFS writes the index before it exits.
 
+- **Mounts stay when the window closes.** LTFS Manager starts `ltfs.exe` in the background (log in the app's data folder) and finds its mounts again at the next start; unmount them on the Mount/Unmount tab. `ltfs-gui-cli mount T: --background` does the same, and `ltfs-gui-cli unmount T:` unmounts.
+- **Drive letter T:** is the default. LTFS Manager runs as Administrator (tape drives need it) and mounts with a global drive letter (`\\.\T:`), so Explorer sees it.
+- **"Unsupported Cartridge" in Explorer:** HPE StoreOpen registers its own label and icon for its drive letter (registry `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\DriveIcons\<letter>`), and Explorer shows that instead of the tape's name. The Mount tab says so when the chosen letter has such an entry and offers **Use LTFS Manager's Icon and the Tape's Name**; the other program's entry is saved first and `ltfs-gui-cli drive-icon T: --restore` puts it back.
+- **Explorer agent** (Settings, or the setup program's option): a small tray program that keeps the tape drive's letter in Explorer at all times with its state as label and icon badge (no cartridge, not LTFS, mounted, read-only, busy), and mounts an LTFS cartridge when it is loaded, with the options of the last mount. It starts at logon, so a tape that was mounted before a restart is mounted again. `ltfs-gui-cli agent` controls it.
+- **Read-only mounts** are enforced by LTFS itself on Windows (WinFsp has no read-only option): writes are refused and nothing is written to tape.
+
 ## Command line: ltfs-gui-cli
 
 Every function of the app is also a command of `ltfs-gui-cli`, a console program built from the same core, for scripts, SSH sessions and machines without a desktop. `ltfs-gui-cli --help` lists everything:
@@ -51,6 +65,10 @@ Every function of the app is also a command of `ltfs-gui-cli`, a console program
 | Cartridge memory | `mam read [ID ...]`, `mam write ID VALUE [--hex\|--decimal] --yes`, `mam summary`, `mam dump`, `mam space`, `mam validate`, `mam attrs` |
 | Tests | `test seek`, `test load-unload --yes`, `test readwrite --yes [--yes-erase]`, `test full [--yes]` |
 | LTFS volumes | `tools`, `mounts`, `mount MOUNTPOINT [--ro] [--sync TYPE] [--eject] [-o OPTS]`, `unmount MOUNTPOINT`, `format --yes [--serial ABC123] [--name NAME] [--block-size N] [--no-compression] [--force]`, `unformat --yes`, `check [--deep] [--salvage]`, `rollback-points`, `rollback GEN [--erase-history --yes]` |
+| Files | `copy SOURCE... FOLDER [--no-verify] [--overwrite newer\|skip\|all]` |
+| Encryption | `encryption [status]`, `encryption set (--key K \| --key-file F) [--dki ID] [--write on\|off] [--read mixed\|decrypt\|raw\|off] --yes`, `encryption off --yes`, `encryption new-key` |
+| Windows | `driver`, `driver install --yes`, `agent [status\|mount\|unmount\|eject\|auto on\|off\|install\|uninstall\|start\|stop]`, `drive-icon [LETTER] [--restore]`, `mount T: --background` |
+| Updates | `update [check] [--pre]`, `update download [--dir DIR] [--kind installer\|portable\|appimage\|mac]`, `update install` |
 | Other | `self-test`, `help`, `version` |
 
 - `-d, --drive` picks the drive: an index from `list`, a device path (`/dev/sg3`, `\\.\Tape0`), the LTFS device name or the drive serial. It is required when more than one drive is attached.
@@ -64,6 +82,19 @@ ltfs-gui-cli -d 0 mam read 0806 0803
 ltfs-gui-cli -d /dev/sg3 format --serial ABC123 --name "Archive 3" --yes
 ltfs-gui-cli -d HU1234ABCD logpages --page 2E
 ```
+
+## Updates
+
+LTFS Manager's releases are the tags `gui-v<version>` of this repository (the other tags, `v2.4...`, are the LTFS core's). Nothing is checked unless you ask: **Settings > Updates > Check for Updates**, the optional check at start (off by default, at most once a day), or `ltfs-gui-cli update check`. A check is one anonymous request to api.github.com for the list of releases; it carries the program's version and nothing about the computer or its tapes.
+
+**Download and Install** fetches the package that matches how this copy was installed and uses it only if its SHA-256 equals the one GitHub publishes for the file (or, failing that, the release's `SHA256SUMS` file). That catches damaged and incomplete downloads; it is not a signature.
+
+| This copy | What an update does |
+|---|---|
+| Windows, setup program | Downloads the new setup program and starts it; LTFS Manager closes. Refused while a tape is mounted, because `ltfs.exe` runs from the folder being replaced. Settings and the Explorer agent choice are kept. |
+| Windows, portable folder | Downloads the zip and unpacks it into a new folder next to the running one, which is not changed. The Explorer agent, if it runs from this folder, is pointed at the new one. |
+| Linux AppImage | Saves the new AppImage next to the running one and makes it executable. (No AppImage is published yet.) |
+| Distribution package, own build, macOS | Says that a newer version exists and opens the release page. |
 
 ## GUI options and testing
 
@@ -84,11 +115,13 @@ ltfs-gui --screenshots <dir>           # PNG of every tab in light and dark
 
 With a drive attached it also clicks every read-only drive function (Drive Info, all diagnostics, compression read and the MAM reads) and checks that each one answers. Functions that move or write the tape are only checked for being connected. The test keeps its settings in a temporary folder, so your theme and paths are not touched. If the label check fails, set `LTFS_GUI_TEST_IMAGES=<dir>` to save the tab-bar images it measured.
 
-`ctest` runs the core unit tests, the CLI checks and the GUI test; CI runs them on Linux, Windows and macOS.
+`ctest` runs the core unit tests, the CLI checks and the GUI test; CI runs them on Windows, on macOS (Intel and Apple Silicon) and on Linux with the distribution's own Qt (Ubuntu, Debian, Fedora, openSUSE Tumbleweed, Arch), where it also builds the LTFS core.
+
+The updater can be tried without publishing anything: set `LTFS_GUI_UPDATE_FEED` to a file or address that holds a release list in GitHub's format (`GET /repos/.../releases`), and the check, download, verification and install read from there. The unit tests do this with `file:` addresses.
 
 ## Building
 
-Requires CMake 3.21+ and Qt 6.5+ (Core, Gui, Widgets, Concurrent, Test).
+Requires CMake 3.21+, a C++20 compiler and Qt 6.4 or newer (Core, Gui, Widgets, Concurrent, Network, Test).
 
 ```
 cmake -S gui -B build/gui -G Ninja -DCMAKE_BUILD_TYPE=Release
@@ -98,6 +131,7 @@ QT_QPA_PLATFORM=offscreen ctest --test-dir build/gui --output-on-failure
 
 This builds `ltfs-gui` (the app), `ltfs-gui-cli` (the command line) and `ltfs-gui-tests` (core unit tests).
 
+- **Linux**: `packaging/linux/install-build-deps.sh` installs the build packages on Debian/Ubuntu, Fedora, openSUSE and Arch (`--core` adds what the LTFS core needs). The distribution's own Qt is enough from Ubuntu 24.04 and Debian 12 on. For a package, `-DLTFS_GUI_INSTALL_SYSTEM_FILES=ON` also installs the udev rule and the `sg` module file from `packaging/linux`. See [docs/PLATFORMS.md](docs/PLATFORMS.md).
 - **Windows**: build in an MSYS2 UCRT64 shell (`mingw-w64-ucrt-x86_64-qt6-base`, `cmake`, `ninja`). `packaging/windows/build-windows.sh` makes the portable zip and the installer; it builds the LTFS core with `packaging/windows/build-core.sh`, which also needs WinFsp with its developer files and the UCRT64 packages `autotools`, `libtool`, `pkgconf`, `icu` and `libxml2`.
 - **macOS**: `brew install qtbase ninja`, then add `-DCMAKE_PREFIX_PATH="$(brew --prefix qtbase)"`.
 

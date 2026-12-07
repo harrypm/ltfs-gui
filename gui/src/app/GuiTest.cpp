@@ -12,6 +12,7 @@
 #include "core/SelfTest.h"
 
 #include <QApplication>
+#include <QCheckBox>
 #include <QDateTime>
 #include <QDir>
 #include <QElapsedTimer>
@@ -211,7 +212,7 @@ int runGuiTest(MainWindow &window, DriveModel &drives, JobRunner &jobs, const Gu
     QTabWidget *tabs = window.tabs();
 
     // --- structure -------------------------------------------------------
-    const QStringList expectedTabs = {QStringLiteral("Tape Drives"), QStringLiteral("Mount/Unmount"), QStringLiteral("Compression"), QStringLiteral("Encryption"),
+    const QStringList expectedTabs = {QStringLiteral("Tape Drives"), QStringLiteral("Mount/Unmount"), QStringLiteral("Browser"), QStringLiteral("Compression"), QStringLiteral("Encryption"),
                                       QStringLiteral("Format & Check"), QStringLiteral("Status"), QStringLiteral("Diagnostics"),
                                       QStringLiteral("MAM"), QStringLiteral("Settings"), QStringLiteral("Log")};
     QStringList actualTabs;
@@ -254,11 +255,20 @@ int runGuiTest(MainWindow &window, DriveModel &drives, JobRunner &jobs, const Gu
         for (QTabBar *bar : window.findChildren<QTabBar *>()) {
             if (!bar->isVisible())
                 continue;
-            const QImage image = bar->grab().toImage();
+            QImage image = bar->grab().toImage();
             if (!qEnvironmentVariableIsEmpty("LTFS_GUI_TEST_IMAGES"))
                 image.save(QDir(qEnvironmentVariable("LTFS_GUI_TEST_IMAGES")).filePath(QStringLiteral("tabbar-%1.png").arg(checkedLabels)));
+            const int wasCurrent = bar->currentIndex();
             for (int i = 0; i < bar->count(); ++i) {
                 const QString label = bar->tabText(i).replace(QStringLiteral("&&"), QStringLiteral("&"));
+                // With a wide system font the bar is longer than the window and
+                // scrolls: a tab outside the visible part has no pixels to
+                // measure. Select it, which scrolls it into view, and look again.
+                if (!bar->rect().contains(bar->tabRect(i))) {
+                    bar->setCurrentIndex(i);
+                    t.pump(50);
+                    image = bar->grab().toImage();
+                }
                 const QRect r = bar->tabRect(i).adjusted(3, 1, -3, 0);
                 const int inTab = inkHeight(image, r);
                 const int free = inkHeight(renderText(label, bar->font()), QRect(QPoint(0, 0), renderText(label, bar->font()).size()));
@@ -266,6 +276,10 @@ int runGuiTest(MainWindow &window, DriveModel &drives, JobRunner &jobs, const Gu
                 measured << QStringLiteral("%1 %2/%3").arg(label).arg(inTab).arg(free);
                 if (inTab < free) // exact: the original bug clipped one pixel row
                     clipped << QStringLiteral("'%1' %2 of %3 px").arg(label).arg(inTab).arg(free);
+            }
+            if (bar->currentIndex() != wasCurrent) { // nested tab bars are only visible on their own page
+                bar->setCurrentIndex(wasCurrent);
+                t.pump(50);
             }
         }
         theme::apply(theme::load());
@@ -342,6 +356,19 @@ int runGuiTest(MainWindow &window, DriveModel &drives, JobRunner &jobs, const Gu
 
     // --- LTFS tool state matches the buttons ---------------------------------
     const LtfsTools tools = locateTools();
+    // Updates: offered in Settings, and nothing is fetched unless asked (the test never asks)
+    {
+        QWidget *settingsPage = tabs->widget(tabIndex(tabs, QStringLiteral("Settings")));
+        QPushButton *checkUpdates = findButton(settingsPage, QStringLiteral("Check for Updates"));
+        QCheckBox *atStart = nullptr;
+        for (QCheckBox *box : settingsPage->findChildren<QCheckBox *>()) {
+            if (box->text().startsWith(QStringLiteral("Check when LTFS Manager starts")))
+                atStart = box;
+        }
+        t.check(checkUpdates && checkUpdates->isEnabled() && atStart && !atStart->isChecked(),
+                QStringLiteral("Settings offers the update check, and checking at start is off until chosen"));
+    }
+
     QPushButton *mountButton = findButton(tabs->widget(tabIndex(tabs, QStringLiteral("Mount/Unmount"))), QStringLiteral("Mount Tape"));
     QPushButton *formatButton = findButton(tabs->widget(tabIndex(tabs, QStringLiteral("Format & Check"))), QStringLiteral("Format Tape"));
     t.check(mountButton && mountButton->isEnabled() == tools.hasLtfs(),
@@ -430,7 +457,8 @@ int runGuiTest(MainWindow &window, DriveModel &drives, JobRunner &jobs, const Gu
         QString text;
         clickAndWait(actions.first(), &text);
         const QStringList dialogs = t.takeDialogs();
-        t.check(dialogs.isEmpty() && text.contains(d.accessError),
+        // either the drive's own reason, or (a tape is mounted on it) that LTFS holds it
+        t.check(dialogs.isEmpty() && (text.contains(d.accessError) || text.contains(QStringLiteral("in use by LTFS"))),
                 QStringLiteral("drive buttons report why the listed drive cannot be used"),
                 (dialogs.join(QStringLiteral(" | ")) + text).trimmed().left(240));
         for (const DriveAction &a : actions)
@@ -441,7 +469,7 @@ int runGuiTest(MainWindow &window, DriveModel &drives, JobRunner &jobs, const Gu
         QString text;
         clickAndWait(actions.first(), &text);
         const QStringList dialogs = t.takeDialogs();
-        t.check(dialogs.size() == 1 && dialogs.first().contains(QStringLiteral("No drive")),
+        t.check(dialogs.size() == 1 && dialogs.first().contains(QStringLiteral("Select a tape drive first")),
                 QStringLiteral("drive buttons ask for a drive when none is selected"), dialogs.join(QStringLiteral(" | ")));
         for (const DriveAction &a : actions)
             t.skip(QStringLiteral("%1 > %2%3").arg(a.tab, a.subTab.isEmpty() ? QString() : a.subTab + QStringLiteral(" > "), a.button),

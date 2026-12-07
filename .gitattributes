@@ -1,0 +1,30 @@
+# Line endings. The repository stores LF. Files a Unix shell, autotools or
+# systemd/udev reads must stay LF in every checkout, also on Windows (where
+# Git would otherwise hand them out with CRLF and "./autogen.sh" fails with
+# "required file not found" on Linux, in a container or over a shared folder).
+* text=auto
+
+*.sh            text eol=lf
+*.ac            text eol=lf
+*.am            text eol=lf
+*.m4            text eol=lf
+*.in            text eol=lf
+*.rules         text eol=lf
+*.desktop       text eol=lf
+*.conf          text eol=lf
+*.yml           text eol=lf
+*.spec          text eol=lf
+autogen.sh      text eol=lf
+AppRun          text eol=lf
+messages/**/*.txt text eol=lf
+
+# Windows-only inputs
+*.nsi           text eol=crlf
+*.rc            text eol=crlf
+
+# Never touch
+*.png  binary
+*.ico  binary
+*.svg  text eol=lf
+*.zip  binary
+*.msi  binary

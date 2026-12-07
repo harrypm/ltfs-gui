@@ -101,9 +101,11 @@ void DrivesTab::rebuild()
     m_list->clear();
     for (const DriveInfo &d : m_ctx.drives->drives()) {
         auto *item = new QTreeWidgetItem({d.shortName(), d.ltoGeneration, d.serial, d.revision, d.controlPath, d.ltfsDevName,
-                                          d.accessError.isEmpty() ? QStringLiteral("OK") : d.accessError});
+                                          d.accessText()});
         item->setToolTip(0, d.interfaces.join(QLatin1Char('\n')));
-        item->setToolTip(6, d.accessError);
+        item->setToolTip(6, d.mountedAt.isEmpty() ? d.accessError
+                                                  : QStringLiteral("LTFS has the tape mounted, so it has the drive. Unmount on the "
+                                                                   "Mount/Unmount tab to use the drive tools."));
         m_list->addTopLevelItem(item);
     }
     QString notes = m_ctx.drives->notes().join(QLatin1Char('\n'));

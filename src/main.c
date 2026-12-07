@@ -941,6 +941,36 @@ int main(int argc, char **argv)
 }
 
 #ifdef mingw_PLATFORM
+/* In ltfs_fuse.c: swaps every call that changes the volume for one that refuses */
+extern void ltfs_fuse_make_read_only(struct fuse_operations *ops);
+
+/* True when the FUSE options carry "ro" (from the user, or added by LTFS for a
+ * write-protected cartridge): "-o ro", "-oro", or "ro" inside a list. */
+static bool _win_args_read_only(const struct fuse_args *args)
+{
+	for (int i = 0; i < args->argc; i++) {
+		const char *a = args->argv[i];
+		const char *list = NULL;
+		if (strcmp(a, "-o") == 0 && i + 1 < args->argc)
+			list = args->argv[++i];
+		else if (strncmp(a, "-o", 2) == 0)
+			list = a + 2;
+		if (!list)
+			continue;
+		const char *p = list;
+		while (*p) {
+			const char *end = strchr(p, ',');
+			const size_t len = end ? (size_t)(end - p) : strlen(p);
+			if (len == 2 && strncmp(p, "ro", 2) == 0)
+				return true;
+			if (!end)
+				break;
+			p = end + 1;
+		}
+	}
+	return false;
+}
+
 /* True when the command line already carries this WinFsp option ("name="). */
 static bool _win_option_given(const struct fuse_args *args, const char *name)
 {
@@ -1423,7 +1453,19 @@ int single_drive_main(struct fuse_args *args, struct ltfs_fuse_data *priv)
 	ltfsmsg(LTFS_INFO, 14111I);
 	ltfsmsg(LTFS_INFO, 14112I);
 	ltfsmsg(LTFS_INFO, 14113I);
+#ifdef mingw_PLATFORM
+	{
+		/* WinFsp ignores the FUSE "ro" option: refuse changes in LTFS itself */
+		struct fuse_operations ops = ltfs_ops;
+		if (_win_args_read_only(args)) {
+			ltfs_fuse_make_read_only(&ops);
+			ltfsmsg(LTFS_INFO, 14125I);
+		}
+		ret = fuse_main(args->argc, args->argv, &ops, priv);
+	}
+#else
 	ret = fuse_main(args->argc, args->argv, &ltfs_ops, priv);
+#endif
 	/* kept for the exit code: a mount that never happened is a failure */
 	const int fuse_ret = ret;
 	if (ret != 0) {

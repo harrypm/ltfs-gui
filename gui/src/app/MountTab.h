@@ -2,7 +2,10 @@
 
 #include "app/Widgets.h"
 
+#include "core/BackgroundMounts.h"
+
 #include <QMap>
+#include <QSet>
 #include <QWidget>
 
 class QCheckBox;
@@ -28,6 +31,7 @@ private:
     };
     QList<Mounted> mountedVolumes() const;
     void updateForDrive();
+    void updateLetterNote();
     void suggest();
     void browse();
     void mount();
@@ -35,6 +39,12 @@ private:
     void openSelected();
     void waitForIndexWrite(const QString &devName, const QString &controlPath);
     QString controlPathFor(const QString &devName) const;
+#ifdef Q_OS_WIN
+    // Follows a background ltfs.exe: its log, the drive letter appearing,
+    // and its end (unmounted, or the mount failed).
+    void watchMount(const ltfsgui::BackgroundMount &mount, bool starting);
+    QSet<QString> m_watched; // mount points being followed
+#endif
 
     AppContext m_ctx;
     QLineEdit *m_device = nullptr;
@@ -47,9 +57,10 @@ private:
     QPushButton *m_mountButton = nullptr;
     QPushButton *m_unmountButton = nullptr;
     QLabel *m_toolsNote = nullptr;
+    QLabel *m_letterNote = nullptr;
+    QPushButton *m_letterButton = nullptr;
+    static QString ourDriveIcon();
     QTreeWidget *m_mounted = nullptr;
     OutputPane *m_output = nullptr;
     ToolProcess *m_tool = nullptr;
-    QMap<QString, ToolProcess *> m_ownedMounts; // Windows: mount point -> running ltfs.exe
-    QMap<QString, QString> m_ownedDevices;      // Windows: mount point -> LTFS device name
 };

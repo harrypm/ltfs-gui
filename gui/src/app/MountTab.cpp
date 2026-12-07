@@ -4,20 +4,25 @@
 #include "app/DriveModel.h"
 #include "app/JobRunner.h"
 
+#include "core/AgentProtocol.h"
 #include "core/LtfsTools.h"
 #include "core/Platform.h"
 
 #include <QCheckBox>
 #include <QComboBox>
+#include <QCoreApplication>
 #include <QDesktopServices>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFileDialog>
+#include <QFile>
 #include <QFileInfo>
 #include <QFormLayout>
 #include <QGroupBox>
 #include <QHBoxLayout>
 #include <QHeaderView>
+#include <QJsonObject>
+#include <QLocale>
 #include <QLineEdit>
 #include <QMessageBox>
 #include <QPushButton>
@@ -27,6 +32,31 @@
 #include <QVBoxLayout>
 
 using namespace ltfsgui;
+
+#ifdef Q_OS_WIN
+namespace {
+
+// The agent (when running) holds its drive letter: with a placeholder volume
+// while no tape is mounted, and it does the mounting there itself.
+struct AgentLetter {
+    bool holds = false;
+    bool tapeMounted = false;
+};
+
+AgentLetter agentLetter(const QString &mountPoint)
+{
+    AgentLetter a;
+    QJsonObject status;
+    if (agent::call(QJsonObject{{QStringLiteral("cmd"), QStringLiteral("status")}}, &status)
+        && status.value(QStringLiteral("letter")).toString().compare(mountPoint, Qt::CaseInsensitive) == 0) {
+        a.holds = true;
+        a.tapeMounted = status.value(QStringLiteral("mounted")).toBool();
+    }
+    return a;
+}
+
+} // namespace
+#endif
 
 MountTab::MountTab(const AppContext &ctx, QWidget *parent)
     : QWidget(parent), m_ctx(ctx), m_tool(new ToolProcess(this))
@@ -55,6 +85,23 @@ MountTab::MountTab(const AppContext &ctx, QWidget *parent)
     pointRow->addWidget(suggest);
 #ifdef Q_OS_WIN
     form->addRow(QStringLiteral("Drive letter:"), pointRow);
+    m_letterNote = makeWarningLabel(QString());
+    m_letterNote->hide();
+    m_letterButton = new QPushButton(QStringLiteral("Use LTFS Manager's Icon and the Tape's Name"));
+    m_letterButton->setToolTip(QStringLiteral("Replaces the other program's Explorer entry for this letter. It is saved first; "
+                                              "'ltfs-gui-cli drive-icon <letter> --restore' puts it back."));
+    m_letterButton->hide();
+    form->addRow(m_letterNote);
+    form->addRow(QString(), m_letterButton);
+    connect(m_letterButton, &QPushButton::clicked, this, [this] {
+        QString message;
+        const bool ok = bgmount::claimDriveLetterIcon(m_mountPoint->text().trimmed(), ourDriveIcon(), &message);
+        m_output->appendLine(message);
+        AppLog::log(message);
+        if (!ok)
+            QMessageBox::warning(this, QStringLiteral("Drive letter icon"), message);
+        updateLetterNote();
+    });
 #else
     form->addRow(QStringLiteral("Mount point:"), pointRow);
 #endif
@@ -116,39 +163,77 @@ MountTab::MountTab(const AppContext &ctx, QWidget *parent)
     connect(open, &QPushButton::clicked, this, &MountTab::openSelected);
     connect(m_mounted, &QTreeWidget::itemDoubleClicked, this, &MountTab::openSelected);
     connect(m_ctx.drives, &DriveModel::currentChanged, this, &MountTab::updateForDrive);
+    connect(m_mountPoint, &QLineEdit::textChanged, this, &MountTab::updateLetterNote);
 
     updateForDrive();
     updateToolsState();
+#ifdef Q_OS_WIN
+    // tapes left mounted by an earlier LTFS Manager (or the agent)
+    for (const BackgroundMount &m : bgmount::load()) {
+        if (!m.placeholder)
+            watchMount(m, false);
+    }
+#endif
     refreshMounted();
+    updateLetterNote();
+}
+
+void MountTab::updateLetterNote()
+{
+    if (!m_letterNote)
+        return;
+    QString icon;
+    const QString label = bgmount::driveLabelOverride(m_mountPoint->text().trimmed(), &icon);
+    if (label.isEmpty()) {
+        m_letterNote->hide();
+        m_letterButton->hide();
+        return;
+    }
+    const bool storeOpen = icon.contains(QLatin1String("HPE"), Qt::CaseInsensitive) || icon.contains(QLatin1String("LTFS"), Qt::CaseInsensitive);
+    m_letterNote->setText(QStringLiteral("Explorer will call %1 \"%2\" whatever is mounted there: %3 set that name for the letter in the "
+                                         "registry (DriveIcons). %4")
+                              .arg(m_mountPoint->text().trimmed().toUpper(), label,
+                                   storeOpen ? QStringLiteral("HPE StoreOpen") : QStringLiteral("another program"),
+                                   platform::isElevated() ? QStringLiteral("Mounting replaces it with LTFS Manager's icon and the tape's name.")
+                                                          : QStringLiteral("Replacing it needs Administrator rights.")));
+    m_letterNote->show();
+    m_letterButton->setVisible(platform::isElevated());
+}
+
+QString MountTab::ourDriveIcon()
+{
+    // the app's own icon resource
+    return QDir::toNativeSeparators(QCoreApplication::applicationFilePath()) + QStringLiteral(",0");
 }
 
 void MountTab::updateToolsState()
 {
     const LtfsTools tools = locateTools();
-#ifdef Q_OS_WIN
-    const bool winFsp = !platform::winFspInstallDir().isEmpty();
-#else
-    const bool winFsp = true;
-#endif
-    if (tools.hasLtfs() && winFsp) {
+    // what the system itself lacks to mount (WinFsp, macFUSE, FUSE 2 helper)
+    const QStringList problems = mountPrerequisiteProblems();
+    if (tools.hasLtfs() && problems.isEmpty()) {
         m_toolsNote->setText(QString());
         m_toolsNote->hide();
         m_mountButton->setEnabled(true);
         m_mountButton->setToolTip(tools.ltfs);
         return;
     }
-#ifdef Q_OS_WIN
     if (tools.hasLtfs())
-        m_toolsNote->setText(QStringLiteral("WinFsp is not installed. Mounting a tape as a drive letter needs WinFsp: run the "
-                                            "LTFS Manager installer again, or install it from %1.").arg(QLatin1String(platform::kWinFspUrl)));
+        m_toolsNote->setText(problems.join(QLatin1Char('\n')));
     else
+#ifdef Q_OS_WIN
         m_toolsNote->setText(QStringLiteral("ltfs.exe was not found (searched: %1). It is bundled with LTFS Manager in the "
                                             "ltfs\\bin folder; set a different folder in Settings.").arg(tools.searchedIn));
 #else
-    m_toolsNote->setText(QStringLiteral("The ltfs program was not found (searched: %1). Install LTFS or set its folder in Settings.").arg(tools.searchedIn));
+        m_toolsNote->setText(QStringLiteral("The ltfs program was not found (searched: %1). Install LTFS or set its folder in Settings.").arg(tools.searchedIn));
 #endif
     m_toolsNote->show();
-    m_mountButton->setEnabled(false);
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
+    const bool advisory = false; // no WinFsp / macFUSE: mounting cannot work
+#else
+    const bool advisory = tools.hasLtfs(); // FUSE pieces may sit where this check does not look
+#endif
+    m_mountButton->setEnabled(advisory);
     m_mountButton->setToolTip(m_toolsNote->text());
 }
 
@@ -221,7 +306,9 @@ void MountTab::mount()
         return;
     }
 #ifdef Q_OS_WIN
-    if (QFileInfo::exists(o.mountPoint + QStringLiteral("/"))) {
+    // The agent's placeholder holds its letter until a tape is mounted there.
+    const AgentLetter viaAgent = agentLetter(o.mountPoint);
+    if (QFileInfo::exists(o.mountPoint + QStringLiteral("/")) && !(viaAgent.holds && !viaAgent.tapeMounted)) {
         QMessageBox::warning(this, QStringLiteral("Mount"), QStringLiteral("%1 is already in use. Pick a free drive letter.").arg(o.mountPoint));
         return;
     }
@@ -238,63 +325,76 @@ void MountTab::mount()
 #ifdef Q_OS_WIN
     // elevated: make the drive letter global, or Explorer (not elevated) cannot see it
     o.globalDriveLetter = platform::isElevated();
+    // Explorer: LTFS Manager's icon and the tape's name for the letter (another
+    // program's entry, e.g. HPE StoreOpen's "Unsupported Cartridge", is saved
+    // first). The agent sets its own status icon for its letter.
+    if (!viaAgent.holds && platform::isElevated() && !bgmount::driveLetterIconIsOurs(o.mountPoint)) {
+        QString message;
+        bgmount::claimDriveLetterIcon(o.mountPoint, ourDriveIcon(), &message);
+        m_output->appendLine(message);
+        AppLog::log(message);
+        updateLetterNote();
+    }
 #endif
     const QString control = controlPathFor(o.devName);
     m_ctx.jobs->setExternalBusy(control, true);
     m_mountButton->setEnabled(false);
     AppLog::log(QStringLiteral("Mounting %1 at %2").arg(o.devName, o.mountPoint));
-    auto sink = [this](const QString &line) { m_output->appendLine(line); };
 
 #ifdef Q_OS_WIN
-    // WinFsp's FUSE layer runs in the foreground: the process lives as long
-    // as the mount. Success = the drive letter appears.
-    auto *process = new ToolProcess(this);
-    process->useHiddenConsole();
-    const QString point = o.mountPoint;
-    auto timer = new QTimer(this);
-    auto clock = std::make_shared<QElapsedTimer>();
-    clock->start();
-    auto appeared = std::make_shared<bool>(false);
-    process->start(tools.ltfs, mountArguments(o), sink, [this, process, point, control, timer, appeared](int exitCode, bool crashed) {
-        timer->stop();
-        timer->deleteLater();
-        if (!*appeared) {
-            // never mounted: say so instead of leaving only a line in the output
-            const QString text = m_output->toPlainText().right(1500);
-            QString hint;
-            if (text.contains(QLatin1String("(16)")) || text.contains(QLatin1String("busy"), Qt::CaseInsensitive))
-                hint = QStringLiteral("\n\nThe drive is in use by another program or command. Wait for it to finish and try again.");
-            else if (text.contains(QLatin1String("c0000022")))
-                hint = QStringLiteral("\n\nWindows refused the drive letter: LTFS Manager needs Administrator rights for it.");
-            QMessageBox::critical(this, QStringLiteral("Mount failed"),
-                                  QStringLiteral("ltfs did not mount %1 (%2).%3\n\nThe output below the mounted list has the details.")
-                                      .arg(point, crashed ? QStringLiteral("it crashed") : QStringLiteral("exit code %1").arg(exitCode), hint));
+    // The agent mounts on its own letter (it has to take its placeholder down first).
+    if (viaAgent.holds) {
+        QString agentError;
+        const QJsonObject request{{QStringLiteral("cmd"), QStringLiteral("mount")}, {QStringLiteral("readOnly"), o.readOnly},
+                                  {QStringLiteral("sync"), o.syncType}, {QStringLiteral("options"), o.extraOptions}};
+        if (!agent::call(request, nullptr, &agentError, 30000)) {
+            m_ctx.jobs->setExternalBusy(control, false);
+            m_mountButton->setEnabled(true);
+            QMessageBox::critical(this, QStringLiteral("Mount failed"), agentError);
+            return;
         }
-        m_ownedMounts.remove(point);
-        m_ownedDevices.remove(point);
+        m_output->appendLine(QStringLiteral("The LTFS Manager agent is mounting the tape on %1.").arg(o.mountPoint));
+        // follow its mount like our own, once it is recorded
+        auto *find = new QTimer(this);
+        auto clock = std::make_shared<QElapsedTimer>();
+        clock->start();
+        connect(find, &QTimer::timeout, this, [this, find, clock, point = o.mountPoint, control] {
+            for (const BackgroundMount &m : bgmount::load()) {
+                if (!m.placeholder && m.mountPoint.compare(point, Qt::CaseInsensitive) == 0) {
+                    find->deleteLater();
+                    find->stop();
+                    m_ctx.jobs->setExternalBusy(control, false); // watchMount sets it again
+                    watchMount(m, true);
+                    return;
+                }
+            }
+            if (clock->elapsed() > 60000) {
+                find->stop();
+                find->deleteLater();
+                m_ctx.jobs->setExternalBusy(control, false);
+                m_mountButton->setEnabled(true);
+                m_output->appendLine(QStringLiteral("The agent has not started ltfs.exe; its tray icon shows why."));
+            }
+        });
+        find->start(500);
+        return;
+    }
+    // WinFsp's FUSE layer keeps ltfs.exe in the foreground for as long as the
+    // volume is mounted. It is started detached, so the mount stays when this
+    // window closes; its output goes to a log file shown here.
+    BackgroundMount started;
+    QString error;
+    const QStringList args = mountArguments(o);
+    m_output->appendLine(QStringLiteral("$ %1").arg(quoteCommand(tools.ltfs, args)));
+    if (!bgmount::start(tools.ltfs, args, o.mountPoint, o.devName, &started, &error)) {
         m_ctx.jobs->setExternalBusy(control, false);
         m_mountButton->setEnabled(true);
-        m_output->appendLine(QStringLiteral("ltfs for %1 exited (code %2)").arg(point).arg(exitCode));
-        refreshMounted();
-        process->deleteLater();
-    });
-    m_ownedMounts.insert(point, process);
-    m_ownedDevices.insert(point, o.devName);
-    connect(timer, &QTimer::timeout, this, [this, point, timer, clock, appeared] {
-        if (QFileInfo::exists(point + QStringLiteral("/"))) {
-            *appeared = true;
-            timer->stop();
-            m_mountButton->setEnabled(true);
-            AppLog::log(QStringLiteral("Mounted at %1").arg(point));
-            refreshMounted();
-            if (m_openAfter->isChecked())
-                QDesktopServices::openUrl(QUrl::fromLocalFile(point + QStringLiteral("/")));
-        } else if (clock->elapsed() > 15 * 60 * 1000) {
-            timer->stop();
-        }
-    });
-    timer->start(500);
+        QMessageBox::critical(this, QStringLiteral("Mount failed"), QStringLiteral("ltfs.exe did not start: %1").arg(error));
+        return;
+    }
+    watchMount(started, true);
 #else
+    auto sink = [this](const QString &line) { m_output->appendLine(line); };
     m_tool->start(tools.ltfs, mountArguments(o), sink, [this, o, control](int exitCode, bool crashed) {
         m_ctx.jobs->setExternalBusy(control, false);
         m_mountButton->setEnabled(true);
@@ -323,12 +423,103 @@ QList<MountTab::Mounted> MountTab::mountedVolumes() const
     QList<Mounted> list;
     for (const MountedVolume &v : listLtfsMounts())
         list << Mounted{v.mountPoint, v.devName, v.fileSystem};
-    for (auto it = m_ownedMounts.cbegin(); it != m_ownedMounts.cend(); ++it) {
-        if (QFileInfo::exists(it.key() + QStringLiteral("/")))
-            list << Mounted{it.key(), m_ownedDevices.value(it.key()), QStringLiteral("WinFsp")};
+#ifdef Q_OS_WIN
+    for (const BackgroundMount &m : bgmount::load()) {
+        if (!m.placeholder && QFileInfo::exists(m.mountPoint + QStringLiteral("/")))
+            list << Mounted{m.mountPoint, m.devName, QStringLiteral("WinFsp (stays mounted when this window closes)")};
     }
+#endif
     return list;
 }
+
+#ifdef Q_OS_WIN
+void MountTab::watchMount(const BackgroundMount &m, bool starting)
+{
+    if (m_watched.contains(m.mountPoint.toUpper()))
+        return;
+    m_watched.insert(m.mountPoint.toUpper());
+    const QString control = controlPathFor(m.devName);
+    m_ctx.jobs->setExternalBusy(control, true);
+    auto offset = std::make_shared<qint64>(0);
+    auto appeared = std::make_shared<bool>(!starting);
+    // a mount found from an earlier session: show only the end of its log
+    if (!starting) {
+        QFile f(m.logFile);
+        if (f.open(QIODevice::ReadOnly)) {
+            const QByteArray all = f.readAll();
+            *offset = all.size();
+            const QList<QByteArray> lines = all.split('\n');
+            m_output->appendLine(QStringLiteral("%1 is mounted (ltfs.exe %2, since %3). End of its log:")
+                                     .arg(m.mountPoint).arg(m.pid).arg(QLocale().toString(m.started, QLocale::ShortFormat)));
+            for (qsizetype i = qMax<qsizetype>(0, lines.size() - 6); i < lines.size(); ++i) {
+                if (!lines[i].trimmed().isEmpty())
+                    m_output->appendLine(QString::fromLocal8Bit(lines[i]).trimmed());
+            }
+        }
+    }
+    auto *timer = new QTimer(this);
+    auto clock = std::make_shared<QElapsedTimer>();
+    clock->start();
+    connect(timer, &QTimer::timeout, this, [this, m, control, timer, offset, appeared, starting, clock] {
+        // follow the log
+        QFile f(m.logFile);
+        if (f.open(QIODevice::ReadOnly) && f.size() > *offset) {
+            f.seek(*offset);
+            const QByteArray chunk = f.readAll();
+            const qsizetype end = chunk.lastIndexOf('\n');
+            if (end >= 0) {
+                *offset += end + 1;
+                for (const QByteArray &line : chunk.left(end).split('\n')) {
+                    // the per-file "was opened when this index was written" notes flood the pane
+                    if (!line.trimmed().isEmpty() && !line.contains("17251I"))
+                        m_output->appendLine(QString::fromLocal8Bit(line).trimmed());
+                }
+            }
+        }
+        const bool present = QFileInfo::exists(m.mountPoint + QStringLiteral("/"));
+        if (!*appeared && present) {
+            *appeared = true;
+            m_mountButton->setEnabled(true);
+            AppLog::log(QStringLiteral("Mounted at %1").arg(m.mountPoint));
+            m_output->appendLine(QStringLiteral("%1 is mounted. It stays mounted when LTFS Manager closes; unmount it here.").arg(m.mountPoint));
+            refreshMounted();
+            if (starting && m_openAfter->isChecked())
+                QDesktopServices::openUrl(QUrl::fromLocalFile(m.mountPoint + QStringLiteral("/")));
+        }
+        if (bgmount::alive(m.pid))
+            return;
+        // ltfs.exe ended: unmounted, or the mount failed
+        timer->stop();
+        timer->deleteLater();
+        m_watched.remove(m.mountPoint.toUpper());
+        bgmount::remove(m.mountPoint);
+        m_ctx.jobs->setExternalBusy(control, false);
+        m_mountButton->setEnabled(true);
+        refreshMounted();
+        if (*appeared) {
+            m_output->appendLine(QStringLiteral("ltfs for %1 has finished: the volume is unmounted and the drive is free.").arg(m.mountPoint));
+            AppLog::log(QStringLiteral("Unmounted %1").arg(m.mountPoint));
+            return;
+        }
+        const QString text = m_output->toPlainText().right(2000);
+        QString hint;
+        DriveInfo held;
+        held.ltfsDevName = m.devName;
+        held.controlPath = control;
+        const QString already = ltfsMountPointOf(held); // another mount: this one is off the list by now
+        if (!already.isEmpty())
+            hint = QStringLiteral("\n\nLTFS already has this drive's tape mounted at %1.").arg(already);
+        else if (text.contains(QLatin1String("(16)")) || text.contains(QLatin1String("busy"), Qt::CaseInsensitive))
+            hint = QStringLiteral("\n\nThe drive is in use by another program or a drive command that is still running. "
+                                  "Wait for it to finish and try again.");
+        else if (text.contains(QLatin1String("c0000022")))
+            hint = QStringLiteral("\n\nWindows refused the drive letter: LTFS Manager needs Administrator rights for it.");
+        QMessageBox::critical(this, QStringLiteral("Mount failed"),
+                              QStringLiteral("ltfs did not mount %1.%2\n\nThe output below the mounted list has the details.").arg(m.mountPoint, hint));
+    });
+    timer->start(500);
+}
+#endif
 
 void MountTab::refreshMounted()
 {
@@ -369,15 +560,31 @@ void MountTab::unmountSelected()
     const QString devName = item->text(1);
     const QString control = controlPathFor(devName);
 #ifdef Q_OS_WIN
-    ToolProcess *process = m_ownedMounts.value(point);
-    if (!process) {
-        QMessageBox::warning(this, QStringLiteral("Unmount"), QStringLiteral("%1 was not mounted by this LTFS Manager window.").arg(point));
+    Q_UNUSED(control);
+    BackgroundMount found;
+    for (const BackgroundMount &m : bgmount::load()) {
+        if (!m.placeholder && m.mountPoint.compare(point, Qt::CaseInsensitive) == 0)
+            found = m;
+    }
+    if (!found.pid) {
+        QMessageBox::warning(this, QStringLiteral("Unmount"), QStringLiteral("%1 was not mounted by LTFS Manager.").arg(point));
         return;
     }
-    m_output->appendLine(QStringLiteral("Stopping ltfs for %1 (it writes the index first)...").arg(point));
-    if (!process->interrupt())
-        m_output->appendLine(QStringLiteral("Could not send Ctrl+C to ltfs.exe; close it from Task Manager only as a last resort."));
-    Q_UNUSED(control);
+    watchMount(found, false); // reports when ltfs.exe has finished
+    // the agent's letter: the agent unmounts (it then shows the placeholder and
+    // does not mount this cartridge again until it is changed)
+    if (agentLetter(point).holds) {
+        QString agentError;
+        const QString cmd = m_eject->isChecked() ? QStringLiteral("eject") : QStringLiteral("unmount");
+        if (agent::call(QJsonObject{{QStringLiteral("cmd"), cmd}}, nullptr, &agentError, 10000)) {
+            m_output->appendLine(QStringLiteral("Unmounting %1 through the agent: ltfs writes the index to tape first if anything changed...").arg(point));
+            return;
+        }
+        m_output->appendLine(QStringLiteral("The agent did not unmount %1 (%2); stopping ltfs.exe directly.").arg(point, agentError));
+    }
+    m_output->appendLine(QStringLiteral("Unmounting %1: ltfs writes the index to tape first if anything changed...").arg(point));
+    if (!bgmount::interrupt(found.pid))
+        m_output->appendLine(QStringLiteral("Could not send Ctrl+C to ltfs.exe (pid %1); close it from Task Manager only as a last resort.").arg(found.pid));
 #else
     if (m_tool->running()) {
         QMessageBox::information(this, QStringLiteral("Unmount"), QStringLiteral("Another LTFS command is still running."));

@@ -1,0 +1,90 @@
+name: Release LTFS Manager
+# Builds the Windows packages of LTFS Manager for a "gui-v<version>" tag and
+# attaches them to a DRAFT release. Nothing is public, and LTFS Manager's
+# update check sees nothing, until someone reviews the draft and publishes it.
+#
+# The LTFS core's own tags (v2.4...) do not start this.
+on:
+  push:
+    tags:
+      - "gui-v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing gui-v<version> tag to build"
+        required: true
+permissions:
+  contents: write
+jobs:
+  windows:
+    name: Windows x64 (portable zip + setup program)
+    runs-on: windows-latest
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - name: Checkout the tag
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+      - name: Install WinFsp (the LTFS core builds against its FUSE headers)
+        shell: pwsh
+        run: |
+          choco install winfsp -y --no-progress
+          if (-not (Test-Path "C:\Program Files (x86)\WinFsp\inc\fuse\fuse.h")) {
+            Write-Error "WinFsp's developer files (inc\fuse) were not installed"
+            exit 1
+          }
+      - name: Set up MSYS2
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            autoconf-wrapper
+            automake-wrapper
+            libtool
+            make
+            zip
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-pkgconf
+            mingw-w64-ucrt-x86_64-qt6-base
+            mingw-w64-ucrt-x86_64-icu
+            mingw-w64-ucrt-x86_64-libxml2
+            mingw-w64-ucrt-x86_64-nsis
+      - name: The tag is this source's version
+        run: |
+          version="$(head -n 1 gui/VERSION | tr -d '[:space:]')"
+          if [ "$TAG" != "gui-v$version" ]; then
+            echo "Tag $TAG does not match gui/VERSION ($version)" >&2
+            exit 1
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+      - name: Build, test and package
+        run: packaging/windows/build-windows.sh
+      - name: Keep the packages with the run
+        uses: actions/upload-artifact@v4
+        with:
+          name: ltfs-gui-windows-x64
+          path: |
+            dist/*-portable.zip
+            dist/*-setup.exe
+            dist/SHA256SUMS-windows-x64.txt
+      - name: Draft release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          notes="Windows x64: the setup program, or the portable zip (unzip and run). Both hold LTFS Manager, the LTFS core and the WinFsp installer.
+
+          SHA-256 of the files: SHA256SUMS-windows-x64.txt (LTFS Manager's own updater checks its download against GitHub's digest of the file)."
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/*-portable.zip dist/*-setup.exe dist/SHA256SUMS-windows-x64.txt --clobber
+          else
+            gh release create "$TAG" dist/*-portable.zip dist/*-setup.exe dist/SHA256SUMS-windows-x64.txt \
+              --draft --verify-tag --title "LTFS Manager $VERSION" --notes "$notes"
+          fi

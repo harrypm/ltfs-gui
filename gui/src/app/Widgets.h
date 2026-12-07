@@ -62,11 +62,6 @@ public:
                std::function<void(const QString &)> line, std::function<void(int exitCode, bool crashed)> done);
     bool running() const { return m_process.state() != QProcess::NotRunning; }
     QString commandLine() const { return m_commandLine; }
-    // Windows: give the child its own hidden console so it can receive
-    // Ctrl+C (WinFsp's FUSE layer unmounts and LTFS writes its index).
-    void useHiddenConsole();
-    // Ctrl+C on Windows, SIGINT elsewhere.
-    bool interrupt();
 
 private:
     QProcess m_process;

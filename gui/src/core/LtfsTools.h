@@ -1,5 +1,7 @@
 #pragma once
 
+#include "core/DriveInfo.h"
+
 #include <QList>
 #include <QString>
 #include <QStringList>
@@ -78,10 +80,24 @@ struct MountedVolume {
 // LTFS volumes currently mounted (Linux/macOS: fsname "ltfs:<dev>").
 QList<MountedVolume> listLtfsMounts();
 
-// True while an ltfs process for devName is alive. After a FUSE unmount
+// Where LTFS has this drive's tape mounted (by LTFS Manager, its agent, or an
+// ltfs started by hand); empty if it is not mounted.
+QString ltfsMountPointOf(const DriveInfo &drive);
+// Fills DriveInfo::mountedAt. A drive that could not be opened because LTFS
+// itself has it gets that said plainly, in place of the operating system's
+// "in use by another program".
+void markLtfsMounts(QList<DriveInfo> &drives);
+
+// True while an ltfs process for devName is alive (Linux: /proc; Windows: the
+// recorded background mounts; macOS and others: ps). After a FUSE unmount
 // ltfs keeps running until it has written the index to tape, so the drive
 // must not be ejected or reused before this turns false.
 bool ltfsProcessRunning(const QString &devName);
+
+// What is missing on this system to mount at all, in plain words (empty:
+// nothing). Windows: WinFsp. macOS: macFUSE. Linux: /dev/fuse and the FUSE 2
+// helper fusermount, whose package name differs between distributions.
+QStringList mountPrerequisiteProblems();
 
 // Program + arguments that unmount a FUSE mount point on this OS.
 // Empty program where the OS has no unmount command (Windows: stop ltfs.exe).

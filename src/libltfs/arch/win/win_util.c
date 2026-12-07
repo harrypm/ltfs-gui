@@ -338,9 +338,37 @@ static LONG WINAPI ltfs_win_crash_filter(EXCEPTION_POINTERS *ep)
 	return EXCEPTION_CONTINUE_SEARCH;
 }
 
+/*
+ * LTFS_LOG_FILE: append stdout and stderr (LTFS messages, WinFsp's service
+ * messages, crash reports) to this file. A program that starts ltfs.exe in
+ * the background sets it instead of handing over redirected handles, so the
+ * background process inherits none of its handles (a caller's pipe would
+ * otherwise stay open for as long as the volume is mounted).
+ */
+static void redirect_output_to_log(void)
+{
+	const char *path = getenv("LTFS_LOG_FILE");
+	if (!path || !*path)
+		return;
+	HANDLE h = CreateFileA(path, FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+	                       OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+	if (h == INVALID_HANDLE_VALUE)
+		return;
+	SetStdHandle(STD_OUTPUT_HANDLE, h);
+	SetStdHandle(STD_ERROR_HANDLE, h);
+	const int fd = _open_osfhandle((intptr_t)h, _O_WRONLY | _O_APPEND);
+	if (fd >= 0) {
+		_dup2(fd, 1);
+		_dup2(fd, 2);
+		setvbuf(stdout, NULL, _IONBF, 0);
+		setvbuf(stderr, NULL, _IONBF, 0);
+	}
+}
+
 __attribute__((constructor)) static void ltfs_win_startup(void)
 {
 	WSADATA wsa;
+	redirect_output_to_log();
 	WSAStartup(MAKEWORD(2, 2), &wsa);
 	ltfs_win_load_winfsp();
 	/* Windows has no LANG. The programs warn (9015W) and set en_US.UTF-8

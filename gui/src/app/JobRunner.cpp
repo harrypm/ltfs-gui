@@ -2,6 +2,7 @@
 
 #include "app/AppLog.h"
 
+#include "core/BackgroundMounts.h"
 #include "core/LtfsTools.h"
 
 #include <QElapsedTimer>
@@ -60,11 +61,7 @@ void JobRunner::finished(const Done &done, bool ok)
 
 bool JobRunner::mounted(const DriveInfo &drive)
 {
-    for (const MountedVolume &v : listLtfsMounts()) {
-        if (v.devName == drive.ltfsDevName || v.devName == drive.controlPath)
-            return true;
-    }
-    return false;
+    return !ltfsMountPointOf(drive).isEmpty();
 }
 
 void JobRunner::run(const QString &title, const DriveInfo &drive, Work work, LineSink sink, Done done)

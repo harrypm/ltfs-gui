@@ -4,6 +4,8 @@
 
 #include "core/ScsiDevice.h"
 
+#include <QFileInfo>
+
 #include <cerrno>
 #include <cstring>
 #include <fcntl.h>
@@ -19,9 +21,17 @@ QString openErrorHint(int err, const QString &path)
 {
     switch (err) {
     case EACCES:
-    case EPERM:
-        return QStringLiteral("Permission denied opening %1. Add your user to the group that owns it "
-                              "(usually 'tape': sudo usermod -aG tape $USER, then log out and in).").arg(path);
+    case EPERM: {
+        // The owning group differs between distributions ('tape' with
+        // systemd's udev rules; some use 'disk', or root only): name the real one.
+        const QFileInfo info(path);
+        const QString group = info.group();
+        if (group.isEmpty() || group == QLatin1String("root"))
+            return QStringLiteral("Permission denied opening %1: only root may use it here. Give your user access with a udev "
+                                  "rule (packaging/linux/60-ltfs-gui-tape.rules in the source does it for group 'tape').").arg(path);
+        return QStringLiteral("Permission denied opening %1. It belongs to group '%2': add your user to it "
+                              "(sudo usermod -aG %2 $USER), then log out and in.").arg(path, group);
+    }
     case EBUSY:
         return QStringLiteral("%1 is busy: another program (ltfs, a backup tool) has the drive open.").arg(path);
     case ENOENT:

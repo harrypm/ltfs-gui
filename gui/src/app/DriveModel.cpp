@@ -2,6 +2,8 @@
 
 #include "app/AppLog.h"
 
+#include "core/LtfsTools.h"
+
 #include <QtConcurrent/QtConcurrentRun>
 
 using namespace ltfsgui;
@@ -45,6 +47,7 @@ void DriveModel::refresh()
     m_watcher.setFuture(QtConcurrent::run([] {
         Scan scan;
         scan.drives = enumerateDrives(&scan.notes);
+        markLtfsMounts(scan.drives);
         return scan;
     }));
 }

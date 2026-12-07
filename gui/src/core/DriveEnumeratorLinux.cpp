@@ -77,16 +77,25 @@ QList<DriveInfo> enumerateDrives(QStringList *notes)
     }
 
     QList<DriveInfo> drives;
+    bool withoutSg = false;
     for (DriveInfo &d : byAddress) {
         // LTFS's sg backend takes the sg node (or a drive serial number).
         d.ltfsDevName = d.controlPath;
+        withoutSg = withoutSg || !d.controlPath.startsWith(QLatin1String("/dev/sg"));
         identifyDrive(d);
         if (d.ltoGeneration.isEmpty())
             d.ltoGeneration = ltoGenerationFromProduct(d.product);
         drives << d;
     }
-    if (notes)
+    if (notes) {
         *notes << ScsiDevice::platformNote();
+        // Several distributions (Fedora/RHEL, Arch, ...) do not load the SCSI
+        // generic driver by themselves; LTFS only works through /dev/sg*.
+        if (withoutSg)
+            *notes << QStringLiteral("A tape drive has no /dev/sg* node: the sg kernel module is not loaded, and LTFS needs it. "
+                                     "Load it with 'sudo modprobe sg'; to keep it after a restart: "
+                                     "'echo sg | sudo tee /etc/modules-load.d/sg.conf'.");
+    }
     return drives;
 }
 

@@ -2,12 +2,14 @@
 // MAM encoding and LTFS command lines. No drive needed.
 
 #include "core/Cdb.h"
+#include "core/CopyEngine.h"
 #include "core/Encryption.h"
 #include "core/LogPages.h"
 #include "core/LtfsTools.h"
 #include "core/Mam.h"
 #include "core/ScsiParsers.h"
 #include "core/ScsiTypes.h"
+#include "core/Updater.h"
 
 #include <QtTest>
 
@@ -37,6 +39,274 @@ QByteArray compressionModeSense(bool dce)
 class CoreTests : public QObject {
     Q_OBJECT
 private slots:
+    void updateReleaseList()
+    {
+        using namespace update;
+        const QByteArray digest(64, 'a');
+        auto asset = [](const QString &name, int size, const QJsonValue &digestValue = QJsonValue()) {
+            return QJsonObject{{QStringLiteral("name"), name}, {QStringLiteral("size"), size}, {QStringLiteral("digest"), digestValue},
+                               {QStringLiteral("browser_download_url"),
+                                QStringLiteral("https://github.com/harrypm/ltfs-gui/releases/download/gui-v0.2.0/") + name}};
+        };
+        auto release = [](const QString &tag, bool draft = false, const QJsonArray &assets = {}) {
+            return QJsonObject{{QStringLiteral("tag_name"), tag}, {QStringLiteral("draft"), draft}, {QStringLiteral("prerelease"), false},
+                               {QStringLiteral("assets"), assets}};
+        };
+        QJsonObject full = release(QStringLiteral("gui-v0.2.0"), false,
+                                   {asset(QStringLiteral("ltfs-gui-0.2.0-windows-x64-setup.exe"), 1000, QStringLiteral("sha256:") + QString::fromLatin1(digest)),
+                                    asset(QStringLiteral("ltfs-gui-0.2.0-windows-x64-portable.zip"), 2000),
+                                    asset(QStringLiteral("LTFS_Manager-0.2.0-x86_64.AppImage"), 3000),
+                                    asset(QStringLiteral("LTFS_Manager-0.2.0-aarch64.AppImage"), 3001),
+                                    asset(QStringLiteral("LTFS-Manager-0.2.0-macos-universal.dmg"), 4000),
+                                    asset(QStringLiteral("SHA256SUMS"), 500)});
+        full.insert(QStringLiteral("name"), QStringLiteral("LTFS Manager 0.2.0"));
+        full.insert(QStringLiteral("body"), QStringLiteral("notes"));
+        full.insert(QStringLiteral("html_url"), QStringLiteral("https://github.com/harrypm/ltfs-gui/releases/tag/gui-v0.2.0"));
+        full.insert(QStringLiteral("published_at"), QStringLiteral("2026-12-10T10:00:00Z"));
+        const QByteArray json = QJsonDocument(QJsonArray{release(QStringLiteral("v2.4.9.1-10524")), // the LTFS core's own tag
+                                                         release(QStringLiteral("gui-v0.1.0")), full,
+                                                         release(QStringLiteral("gui-v0.3.0-rc1")),
+                                                         release(QStringLiteral("gui-v0.4.0"), true), // draft
+                                                         release(QStringLiteral("gui-vnext"))})       // no version
+                                    .toJson();
+        QString error;
+        const QList<Release> releases = parseReleases(json, &error);
+        QVERIFY2(error.isEmpty(), qPrintable(error));
+        // the LTFS core's tag, the draft and the tag without a version are left out; newest first
+        QCOMPARE(releases.size(), 3);
+        QCOMPARE(releases[0].versionText, QStringLiteral("0.3.0-rc1"));
+        QVERIFY(releases[0].prerelease); // by its version text, even though not flagged
+        QCOMPARE(releases[1].versionText, QStringLiteral("0.2.0"));
+        QCOMPARE(releases[2].versionText, QStringLiteral("0.1.0"));
+        const Release stable = newestRelease(releases, false);
+        QCOMPARE(stable.versionText, QStringLiteral("0.2.0"));
+        QCOMPARE(stable.title, QStringLiteral("LTFS Manager 0.2.0"));
+        QCOMPARE(stable.page, QUrl(QStringLiteral("https://github.com/harrypm/ltfs-gui/releases/tag/gui-v0.2.0")));
+        QVERIFY(stable.published.isValid());
+        QCOMPARE(newestRelease(releases, true).versionText, QStringLiteral("0.3.0-rc1"));
+        QVERIFY(!newestRelease({}, true).isValid());
+
+        QVERIFY(isNewer(stable, QStringLiteral("0.1.0")));
+        QVERIFY(!isNewer(stable, QStringLiteral("0.2.0")));
+        QVERIFY(!isNewer(stable, QStringLiteral("0.2")));
+        QVERIFY(!isNewer(stable, QStringLiteral("0.10.0"))); // numbers, not text
+        QVERIFY(isNewer(stable, QStringLiteral("0.2.0-rc1"))); // the final after its pre-release
+        QVERIFY(!isNewer(releases[0], QStringLiteral("0.3.0")));
+
+        const QString x64 = QStringLiteral("x86_64"), arm = QStringLiteral("arm64");
+        const Asset setup = pickAsset(stable, InstallKind::WindowsInstaller, x64);
+        QCOMPARE(setup.name, QStringLiteral("ltfs-gui-0.2.0-windows-x64-setup.exe"));
+        QCOMPARE(setup.size, 1000);
+        QCOMPARE(setup.sha256, QString::fromLatin1(digest));
+        const Asset zip = pickAsset(stable, InstallKind::WindowsPortable, x64);
+        QCOMPARE(zip.name, QStringLiteral("ltfs-gui-0.2.0-windows-x64-portable.zip"));
+        QVERIFY(zip.sha256.isEmpty());
+        QCOMPARE(pickAsset(stable, InstallKind::AppImage, x64).name, QStringLiteral("LTFS_Manager-0.2.0-x86_64.AppImage"));
+        QCOMPARE(pickAsset(stable, InstallKind::AppImage, arm).name, QStringLiteral("LTFS_Manager-0.2.0-aarch64.AppImage"));
+        QVERIFY(!pickAsset(stable, InstallKind::AppImage, QStringLiteral("riscv64")).isValid());
+        QCOMPARE(pickAsset(stable, InstallKind::MacApp, x64).name, QStringLiteral("LTFS-Manager-0.2.0-macos-universal.dmg"));
+        QCOMPARE(pickAsset(stable, InstallKind::MacApp, arm).name, QStringLiteral("LTFS-Manager-0.2.0-macos-universal.dmg"));
+        QVERIFY(!pickAsset(stable, InstallKind::Other, x64).isValid());
+        QVERIFY(!pickAsset(releases[2], InstallKind::WindowsInstaller, x64).isValid()); // a release without files
+        QCOMPARE(checksumAssets(stable).size(), 1);
+
+        // not a list: GitHub's error object, and rubbish
+        QVERIFY(parseReleases(QJsonDocument(QJsonObject{{QStringLiteral("message"), QStringLiteral("API rate limit exceeded")}}).toJson(), &error).isEmpty());
+        QVERIFY(error.contains(QStringLiteral("API rate limit exceeded")));
+        error.clear();
+        QVERIFY(parseReleases("<html>", &error).isEmpty());
+        QVERIFY(!error.isEmpty());
+
+        const QByteArray sums = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef  other.zip\n"
+                                "ABCDEFABCDEFABCDEFABCDEFABCDEFABCDEFABCDEFABCDEFABCDEFABCDEFABCD *dist/wanted file.zip\r\n"
+                                "not a checksum line\n";
+        QCOMPARE(checksumFromList(sums, QStringLiteral("wanted file.zip")),
+                 QStringLiteral("abcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcd"));
+        QVERIFY(checksumFromList(sums, QStringLiteral("missing.zip")).isEmpty());
+
+        InstallKind kind = InstallKind::Other;
+        for (InstallKind k : {InstallKind::WindowsInstaller, InstallKind::WindowsPortable, InstallKind::AppImage, InstallKind::MacApp}) {
+            QVERIFY(installKindFromName(installKindName(k), &kind));
+            QCOMPARE(kind, k);
+        }
+        QVERIFY(!installKindFromName(QStringLiteral("floppy"), &kind));
+
+        CheckResult none;
+        none.ok = true;
+        none.current = QStringLiteral("0.1.0");
+        QVERIFY(none.summary().contains(QStringLiteral("No LTFS Manager release")));
+        CheckResult newer = none;
+        newer.latest = stable;
+        newer.updateAvailable = true;
+        QVERIFY(newer.summary().contains(QStringLiteral("0.2.0 is available")));
+    }
+
+    // The whole check + download + verify path against a release list in a
+    // folder (LTFS_GUI_UPDATE_FEED), with file: downloads: no network.
+    void updateDownload()
+    {
+        using namespace update;
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        const QDir root(tmp.path());
+        QVERIFY(root.mkpath(QStringLiteral("release")) && root.mkpath(QStringLiteral("got")));
+        QByteArray payload(700 * 1024 + 3, '\0');
+        for (int i = 0; i < payload.size(); ++i)
+            payload[i] = static_cast<char>((i * 31 + 7) & 0xFF);
+        const QString sha = QString::fromLatin1(QCryptographicHash::hash(payload, QCryptographicHash::Sha256).toHex());
+        const QStringList names{QStringLiteral("ltfs-gui-9.9.9-windows-x64-portable.zip"), QStringLiteral("ltfs-gui-9.9.9-windows-x64-setup.exe"),
+                                QStringLiteral("LTFS_Manager-9.9.9-%1.AppImage").arg(cpuArchitecture()),
+                                QStringLiteral("LTFS-Manager-9.9.9-macos-universal.dmg"), QStringLiteral("SHA256SUMS")};
+        auto fileUrl = [&](const QString &name) { return QUrl::fromLocalFile(root.filePath(QStringLiteral("release/") + name)).toString(); };
+        for (const QString &name : names) {
+            QFile f(root.filePath(QStringLiteral("release/") + name));
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            // the list names the AppImage only; the disk image has no checksum anywhere
+            f.write(name == QLatin1String("SHA256SUMS") ? (sha + QStringLiteral("  ") + names[2] + QLatin1Char('\n')).toUtf8() : payload);
+        }
+        const QString wrong(64, QLatin1Char('0'));
+        const int size = static_cast<int>(payload.size());
+        auto asset = [&](int i, int bytes, const QJsonValue &digestValue = QJsonValue()) {
+            return QJsonObject{{QStringLiteral("name"), names[i]}, {QStringLiteral("size"), bytes}, {QStringLiteral("digest"), digestValue},
+                               {QStringLiteral("browser_download_url"), fileUrl(names[i])}};
+        };
+        const QByteArray feed = QJsonDocument(QJsonArray{QJsonObject{
+            {QStringLiteral("tag_name"), QStringLiteral("gui-v9.9.9")}, {QStringLiteral("draft"), false}, {QStringLiteral("prerelease"), false},
+            {QStringLiteral("html_url"), QStringLiteral("https://example.invalid/r")},
+            {QStringLiteral("published_at"), QStringLiteral("2026-12-07T12:00:00Z")},
+            {QStringLiteral("assets"), QJsonArray{asset(0, size, QStringLiteral("sha256:") + sha), asset(1, size, QStringLiteral("sha256:") + wrong),
+                                                  asset(2, size), asset(3, size), asset(4, 0)}}}}).toJson();
+        {
+            QFile f(root.filePath(QStringLiteral("feed.json")));
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write(feed);
+        }
+        qputenv("LTFS_GUI_UPDATE_FEED", root.filePath(QStringLiteral("feed.json")).toUtf8());
+        const auto cleanup = qScopeGuard([] { qunsetenv("LTFS_GUI_UPDATE_FEED"); });
+
+        Updater updater;
+        CheckResult result;
+        bool checked = false;
+        connect(&updater, &Updater::checked, this, [&](const CheckResult &r) {
+            result = r;
+            checked = true;
+        });
+        updater.check(false);
+        QTRY_VERIFY_WITH_TIMEOUT(checked, 10000);
+        QVERIFY2(result.ok, qPrintable(result.error));
+        QVERIFY(result.updateAvailable);
+        QCOMPARE(result.latest.versionText, QStringLiteral("9.9.9"));
+        QCOMPARE(result.latest.assets.size(), 5);
+
+        struct Got { bool done = false; bool ok = false; QString path, sha, message; } got;
+        connect(&updater, &Updater::downloaded, this, [&](bool ok, const QString &path, const QString &s, const QString &message) {
+            got = {true, ok, path, s, message};
+        });
+        const QString dir = root.filePath(QStringLiteral("got"));
+        auto fetch = [&](InstallKind kind) {
+            got = {};
+            updater.download(result.latest, pickAsset(result.latest, kind, cpuArchitecture()), dir);
+            QTRY_VERIFY_WITH_TIMEOUT(got.done, 20000);
+            QVERIFY(QDir(dir).entryList({QStringLiteral("*.part")}).isEmpty()); // never left behind
+        };
+
+        // 1. matches the digest in the list
+        fetch(InstallKind::WindowsPortable);
+        QVERIFY2(got.ok, qPrintable(got.message));
+        QCOMPARE(got.sha, sha);
+        QCOMPARE(QFileInfo(got.path).fileName(), names[0]);
+        QCOMPARE(sha256OfFile(got.path, nullptr), sha);
+
+        // 2. does not match its digest: refused and removed
+        fetch(InstallKind::WindowsInstaller);
+        QVERIFY(!got.ok);
+        QVERIFY2(got.message.contains(QStringLiteral("does not match")), qPrintable(got.message));
+        QVERIFY(!QFile::exists(QDir(dir).filePath(names[1])));
+
+        // 3. no digest: verified against the SHA256SUMS file of the release
+        fetch(InstallKind::AppImage);
+        QVERIFY2(got.ok, qPrintable(got.message));
+        QVERIFY2(got.message.contains(QStringLiteral("SHA256SUMS")), qPrintable(got.message));
+        const QString appImage = got.path;
+
+        // 4. no checksum anywhere: not kept
+        fetch(InstallKind::MacApp);
+        QVERIFY(!got.ok);
+        QVERIFY2(got.message.contains(QStringLiteral("No SHA-256 is published")), qPrintable(got.message));
+        QVERIFY(!QFile::exists(QDir(dir).filePath(names[3])));
+
+        // 5. nothing for this kind of copy
+        got = {};
+        updater.download(result.latest, pickAsset(result.latest, InstallKind::Other, cpuArchitecture()), dir);
+        QVERIFY(got.done && !got.ok);
+
+        // installing: the checksum is checked again; a changed or unverified file is not used
+        InstallResult r = install(appImage, InstallKind::AppImage, sha);
+        QVERIFY2(r.ok, qPrintable(r.message));
+        QCOMPARE(r.startProgram, appImage);
+        QVERIFY(!install(appImage, InstallKind::AppImage, wrong).ok);
+        QVERIFY(!install(appImage, InstallKind::AppImage, QString()).ok);
+        r = install(appImage, InstallKind::Other, sha);
+        QVERIFY(!r.ok);
+        QVERIFY(r.message.contains(QStringLiteral("the way it was installed")));
+    }
+
+    void copyEngine()
+    {
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        const QDir root(tmp.path());
+        QVERIFY(root.mkpath(QStringLiteral("src/folder/sub")));
+        auto write = [&](const QString &rel, const QByteArray &data) {
+            QFile f(root.filePath(rel));
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write(data);
+        };
+        QByteArray big(3 * 1024 * 1024 + 17, '\0');
+        for (int i = 0; i < big.size(); ++i)
+            big[i] = static_cast<char>((i * 7919) & 0xFF);
+        write(QStringLiteral("src/a.txt"), "hello");
+        write(QStringLiteral("src/folder/b.bin"), big);
+        write(QStringLiteral("src/folder/sub/c.txt"), "deep");
+        write(QStringLiteral("src/folder/stale.ltfsgui-part"), "leftover"); // never copied
+
+        CopyEngine engine;
+        CopyOptions options;
+        options.blockSize = 1024 * 1024; // several blocks for b.bin
+        engine.configure({root.filePath(QStringLiteral("src/a.txt")), root.filePath(QStringLiteral("src/folder"))},
+                         root.filePath(QStringLiteral("dst")), options);
+        QCOMPARE(engine.plan().size(), 3);
+        QList<CopyResult> results;
+        int copied = -1, failed = -1, skipped = -1;
+        connect(&engine, &CopyEngine::fileFinished, this, [&](int, const CopyResult &r) { results << r; });
+        connect(&engine, &CopyEngine::finished, this, [&](int c, int f, int s, bool) { copied = c; failed = f; skipped = s; });
+        engine.run();
+        QCOMPARE(copied, 3);
+        QCOMPARE(failed, 0);
+        QCOMPARE(skipped, 0);
+        for (const CopyResult &r : results) {
+            QVERIFY2(r.ok, qPrintable(r.error));
+            QVERIFY(r.verified);
+            QVERIFY(r.seekSeconds >= 0 && r.transferSeconds >= r.seekSeconds);
+        }
+        QFile copy(root.filePath(QStringLiteral("dst/folder/b.bin")));
+        QVERIFY(copy.open(QIODevice::ReadOnly));
+        QCOMPARE(copy.readAll(), big);
+        QVERIFY(QFile::exists(root.filePath(QStringLiteral("dst/folder/sub/c.txt"))));
+        QVERIFY(!QFile::exists(root.filePath(QStringLiteral("dst/folder/stale.ltfsgui-part"))));
+        QVERIFY(!QFile::exists(CopyEngine::partName(root.filePath(QStringLiteral("dst/a.txt")))));
+        QCOMPARE(QFileInfo(root.filePath(QStringLiteral("dst/a.txt"))).lastModified(),
+                 QFileInfo(root.filePath(QStringLiteral("src/a.txt"))).lastModified());
+
+        // second run: unchanged files are skipped
+        results.clear();
+        engine.configure({root.filePath(QStringLiteral("src/a.txt")), root.filePath(QStringLiteral("src/folder"))},
+                         root.filePath(QStringLiteral("dst")), options);
+        engine.run();
+        QCOMPARE(skipped, 3);
+        QCOMPARE(copied, 0);
+    }
+
     void cdbLayouts()
     {
         const QByteArray ra = cdb::readAttribute(0x00, 1, 0x0806, 0x1234);

@@ -1,0 +1,12 @@
+# udev rules for LTFS Manager / LTFS: give group "tape" read/write access to
+# the SCSI generic nodes of tape drives (type 1) and media changers (type 8).
+#
+# systemd's own rules (50-udev-default.rules) already do this on most
+# distributions; install this file where they do not (no systemd-udev, or a
+# distribution that leaves /dev/sg* root-only):
+#   sudo install -m 0644 60-ltfs-gui-tape.rules /etc/udev/rules.d/
+#   sudo udevadm control --reload && sudo udevadm trigger --subsystem-match=scsi_generic
+# then add yourself to the group:  sudo usermod -aG tape "$USER"  (log out and in).
+# The group must exist:  getent group tape || sudo groupadd -r tape
+
+SUBSYSTEM=="scsi_generic", SUBSYSTEMS=="scsi", ATTRS{type}=="1|8", GROUP="tape", MODE="0660"

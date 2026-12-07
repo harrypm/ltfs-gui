@@ -20,15 +20,7 @@
 #include <QPushButton>
 #include <QScrollArea>
 #include <QScrollBar>
-#include <QTimer>
 #include <QVBoxLayout>
-
-#ifdef Q_OS_WIN
-#include <windows.h>
-#else
-#include <csignal>
-#include <sys/types.h>
-#endif
 
 OutputPane::OutputPane(QWidget *parent, int minimumLines)
     : QPlainTextEdit(parent)
@@ -238,37 +230,6 @@ ToolProcess::ToolProcess(QObject *parent)
                 m_done(-1, true);
         }
     });
-}
-
-void ToolProcess::useHiddenConsole()
-{
-#ifdef Q_OS_WIN
-    m_process.setCreateProcessArgumentsModifier([](QProcess::CreateProcessArguments *args) {
-        args->flags |= CREATE_NEW_CONSOLE;
-        args->startupInfo->dwFlags |= STARTF_USESHOWWINDOW;
-        args->startupInfo->wShowWindow = SW_HIDE;
-    });
-#endif
-}
-
-bool ToolProcess::interrupt()
-{
-    if (!running())
-        return false;
-#ifdef Q_OS_WIN
-    const DWORD pid = static_cast<DWORD>(m_process.processId());
-    FreeConsole();
-    if (!AttachConsole(pid))
-        return false;
-    SetConsoleCtrlHandler(nullptr, TRUE); // do not stop ourselves
-    const bool sent = GenerateConsoleCtrlEvent(CTRL_C_EVENT, 0);
-    FreeConsole();
-    // re-enable Ctrl+C handling only after the event has been delivered
-    QTimer::singleShot(500, [] { SetConsoleCtrlHandler(nullptr, FALSE); });
-    return sent;
-#else
-    return ::kill(static_cast<pid_t>(m_process.processId()), SIGINT) == 0;
-#endif
 }
 
 void ToolProcess::start(const QString &program, const QStringList &arguments,

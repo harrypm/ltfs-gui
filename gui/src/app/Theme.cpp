@@ -137,33 +137,53 @@ void save(Mode mode)
     QSettings().setValue(QStringLiteral("theme"), toString(mode));
 }
 
+// Whether the operating system is set to a dark scheme.
+static bool systemIsDark()
+{
+#if QT_VERSION >= QT_VERSION_CHECK(6, 5, 0)
+    return QGuiApplication::styleHints()->colorScheme() == Qt::ColorScheme::Dark;
+#else
+    // Qt 6.4 (Ubuntu 24.04, Debian 12) has no colorScheme(): judge by the
+    // platform's own window colour, read once before this app sets a palette.
+    static const bool dark = QGuiApplication::palette().color(QPalette::Window).lightness() < 128;
+    return dark;
+#endif
+}
+
 void apply(Mode mode)
 {
+    const bool systemDark = systemIsDark(); // before any palette of ours is set
     if (!dynamic_cast<ThemeStyle *>(QApplication::style()))
         QApplication::setStyle(new ThemeStyle);
+#if QT_VERSION >= QT_VERSION_CHECK(6, 8, 0)
+    // Qt 6.8+: also tell the platform, so native dialogs and title bars follow
     QStyleHints *hints = QGuiApplication::styleHints();
     switch (mode) {
-    case Mode::Light:
-#if QT_VERSION >= QT_VERSION_CHECK(6, 8, 0)
-        hints->setColorScheme(Qt::ColorScheme::Light);
+    case Mode::Light: hints->setColorScheme(Qt::ColorScheme::Light); break;
+    case Mode::Dark: hints->setColorScheme(Qt::ColorScheme::Dark); break;
+    case Mode::System: hints->unsetColorScheme(); break;
+    }
 #endif
+    switch (mode) {
+    case Mode::Light:
         QApplication::setPalette(lightPalette());
         break;
     case Mode::Dark:
-#if QT_VERSION >= QT_VERSION_CHECK(6, 8, 0)
-        hints->setColorScheme(Qt::ColorScheme::Dark);
-#endif
         QApplication::setPalette(darkPalette());
         break;
     case Mode::System:
-#if QT_VERSION >= QT_VERSION_CHECK(6, 8, 0)
-        hints->unsetColorScheme();
-#endif
         // Fusion follows the platform palette; pick ours by the OS scheme so
         // both stay readable on every platform.
-        QApplication::setPalette(hints->colorScheme() == Qt::ColorScheme::Dark ? darkPalette() : lightPalette());
+#if QT_VERSION >= QT_VERSION_CHECK(6, 8, 0)
+        QApplication::setPalette(systemIsDark() ? darkPalette() : lightPalette()); // after unsetColorScheme()
+#else
+        QApplication::setPalette(systemDark ? darkPalette() : lightPalette());
+#endif
         break;
     }
+#if QT_VERSION >= QT_VERSION_CHECK(6, 8, 0)
+    Q_UNUSED(systemDark);
+#endif
 }
 
 QColor warningColor() { return paletteIsDark() ? QColor(0xff, 0x8a, 0x80) : QColor(0xc0, 0x30, 0x10); }

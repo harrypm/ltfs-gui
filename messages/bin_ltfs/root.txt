@@ -161,6 +161,7 @@ root:table {
 		14122I:string { "Index will not be captured." }
 		14123W:string { "The main function of FUSE returned error (%d)." }
 		14124E:string { "WinFsp is not installed. Mounting on Windows needs WinFsp (%s)." }
+		14125I:string { "Mounted read-only: changes to the volume are refused." }
 
 		// 14150 - 14199 are reserved for LE+
 

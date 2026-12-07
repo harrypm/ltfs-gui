@@ -1,6 +1,7 @@
 #include "app/MainWindow.h"
 
 #include "app/AppLog.h"
+#include "app/BrowserTab.h"
 #include "app/CompressionTab.h"
 #include "app/DiagnosticsTab.h"
 #include "app/DriveModel.h"
@@ -17,6 +18,7 @@
 #include "app/Theme.h"
 
 #include "core/DriverSetup.h"
+#include "core/LtfsTools.h"
 #include "core/Platform.h"
 #include "core/ScsiDevice.h"
 
@@ -28,6 +30,7 @@
 #include <QPushButton>
 #include <QSettings>
 #include <QStatusBar>
+#include <QStorageInfo>
 #include <QTabWidget>
 #include <QVBoxLayout>
 
@@ -76,8 +79,15 @@ MainWindow::MainWindow(DriveModel *drives, JobRunner *jobs, QWidget *parent)
     auto *mount = new MountTab(m_ctx);
     auto *format = new FormatTab(m_ctx);
     auto *settings = new SettingsTab;
+    m_settings = settings;
     m_tabs->addTab(scrollable(new DrivesTab(m_ctx)), QStringLiteral("Tape Drives"));
     m_tabs->addTab(scrollable(mount), QStringLiteral("Mount/Unmount"));
+    m_browser = new BrowserTab(m_ctx);
+    m_tabs->addTab(m_browser, QStringLiteral("Browser"));
+    connect(m_tabs, &QTabWidget::currentChanged, this, [this](int index) {
+        if (m_tabs->widget(index) == m_browser)
+            m_browser->refreshLocations(); // tapes mounted or unmounted meanwhile
+    });
     m_tabs->addTab(scrollable(new CompressionTab(m_ctx)), QStringLiteral("Compression"));
     m_tabs->addTab(scrollable(new EncryptionTab(m_ctx)), QStringLiteral("Encryption"));
     m_tabs->addTab(scrollable(format), QStringLiteral("Format && Check"));
@@ -115,6 +125,17 @@ MainWindow::MainWindow(DriveModel *drives, JobRunner *jobs, QWidget *parent)
     connect(jobs, &JobRunner::busyChanged, this, [this](bool busy) { m_activity->setText(busy ? QStringLiteral("Working...") : QString()); });
     connect(settings, &SettingsTab::toolsDirChanged, mount, &MountTab::updateToolsState);
     connect(settings, &SettingsTab::toolsDirChanged, format, &FormatTab::updateToolsState);
+    connect(settings, &SettingsTab::updateFound, this, [this](const QString &version) {
+        if (QMessageBox::question(this, QStringLiteral("Update"),
+                                  QStringLiteral("LTFS Manager %1 is available (this is %2).\n\nOpen Settings to install it?")
+                                      .arg(version, QStringLiteral(LTFS_GUI_VERSION)))
+            != QMessageBox::Yes)
+            return;
+        for (int i = 0; i < m_tabs->count(); ++i) {
+            if (m_tabs->tabText(i) == QLatin1String("Settings"))
+                m_tabs->setCurrentIndex(i);
+        }
+    });
     connect(settings, &SettingsTab::pollingChanged, this, [this](bool on) {
         m_pollEnabled = on;
         if (!on)
@@ -143,11 +164,17 @@ void MainWindow::rebuildDriveCombo()
     QSignalBlocker block(m_driveCombo);
     m_driveCombo->clear();
     for (const DriveInfo &d : m_ctx.drives->drives())
-        m_driveCombo->addItem(QStringLiteral("%1  -  %2").arg(d.displayName(), d.controlPath));
+        m_driveCombo->addItem(QStringLiteral("%1  -  %2%3").arg(d.displayName(), d.controlPath,
+                                                                d.mountedAt.isEmpty() ? QString() : QStringLiteral("  (mounted at %1)").arg(d.mountedAt)));
     if (m_ctx.drives->drives().isEmpty())
         m_driveCombo->addItem(m_ctx.drives->refreshing() ? QStringLiteral("Scanning...") : QStringLiteral("No tape drives found"));
     m_driveCombo->setEnabled(!m_ctx.drives->drives().isEmpty());
     m_driveCombo->setCurrentIndex(qMax(0, m_ctx.drives->currentIndex()));
+}
+
+void MainWindow::startupUpdateCheck()
+{
+    m_settings->startupUpdateCheck();
 }
 
 void MainWindow::offerMissingDrivers()
@@ -174,8 +201,30 @@ void MainWindow::setCartridgeText(const QString &text, bool loaded)
 void MainWindow::pollCartridge()
 {
     const DriveInfo *drive = m_ctx.drives->current();
-    if (!drive || !m_pollEnabled || !isVisible())
+    if (!drive)
         return;
+    // LTFS has the tape: that is why the drive cannot be opened, and it is fine.
+    // Shown whatever the polling setting: this asks the drive nothing.
+    const QString mountPoint = ltfsMountPointOf(*drive);
+    if (!mountPoint.isEmpty()) {
+        if (m_mountLabelFor != mountPoint) { // the volume name, asked once per mount
+            m_mountLabelFor = mountPoint;
+            m_mountLabel = QStorageInfo(mountPoint.endsWith(QLatin1Char(':')) ? mountPoint + QLatin1Char('/') : mountPoint).name();
+        }
+        setCartridgeText(m_mountLabel.isEmpty() ? QStringLiteral("Mounted by LTFS at %1").arg(mountPoint)
+                                                : QStringLiteral("Mounted by LTFS at %1 (%2)").arg(mountPoint, m_mountLabel),
+                         true);
+        return;
+    }
+    m_mountLabelFor.clear();
+    if (!m_pollEnabled || !isVisible())
+        return;
+    if (!drive->mountedAt.isEmpty()) {
+        // listed while mounted, unmounted since: the drive is free, look at it again
+        setCartridgeText(QStringLiteral("Checking cartridge..."), false);
+        m_ctx.drives->refresh();
+        return;
+    }
     if (!drive->accessError.isEmpty()) {
         setCartridgeText(drive->accessError, false);
         return;
@@ -185,6 +234,12 @@ void MainWindow::pollCartridge()
 
 void MainWindow::closeEvent(QCloseEvent *event)
 {
+    if (m_browser && m_browser->copying()
+        && QMessageBox::question(this, QStringLiteral("Quit"),
+                                 QStringLiteral("A copy is still running. Quit anyway? The file being copied is removed; finished files stay.")) != QMessageBox::Yes) {
+        event->ignore();
+        return;
+    }
     if (m_ctx.jobs->busy()
         && QMessageBox::question(this, QStringLiteral("Quit"),
                                  QStringLiteral("A drive command is still running. Quit anyway? The command finishes on the drive first.")) != QMessageBox::Yes) {

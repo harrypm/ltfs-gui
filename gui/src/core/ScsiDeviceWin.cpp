@@ -40,8 +40,8 @@ QString openErrorHint(DWORD code, const QString &device)
         return QStringLiteral("Access denied opening %1. Direct drive access needs Administrator rights: "
                               "use \"Restart as administrator\".").arg(device);
     case ERROR_SHARING_VIOLATION:
-        return QStringLiteral("%1 is in use by another program (an LTFS service such as HPE StoreOpen, "
-                              "backup software, or another LTFS Manager).").arg(device);
+        return QStringLiteral("%1 is in use by another program, for example HPE StoreOpen's LTFS service or backup software. "
+                              "Close it or stop its service, then refresh.").arg(device);
     case ERROR_FILE_NOT_FOUND:
     case ERROR_PATH_NOT_FOUND:
         return QStringLiteral("%1 was not found: the drive is powered off, unplugged, or has no driver.").arg(device);

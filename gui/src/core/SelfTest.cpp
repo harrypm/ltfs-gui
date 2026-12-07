@@ -3,6 +3,7 @@
 #include "core/LtfsTools.h"
 #include "core/Platform.h"
 #include "core/ScsiDevice.h"
+#include "core/Updater.h"
 
 #include <QFileInfo>
 #include <QTextStream>
@@ -18,7 +19,8 @@ QString selfTestReport(const QString &toolsDir)
     out << "Elevated: " << (platform::isElevated() ? "yes" : "no") << "\n";
     out << "SCSI pass-through: " << (ScsiDevice::platformSupported() ? "supported" : "not implemented") << "\n";
     QStringList notes;
-    const QList<DriveInfo> drives = enumerateDrives(&notes);
+    QList<DriveInfo> drives = enumerateDrives(&notes);
+    markLtfsMounts(drives);
     for (const QString &n : notes)
         out << "Note: " << n << "\n";
     out << "Drives: " << drives.size() << "\n";
@@ -36,8 +38,16 @@ QString selfTestReport(const QString &toolsDir)
     out << "ltfsck: " << (tools.hasLtfsck() ? tools.ltfsck : QStringLiteral("not found")) << "\n";
 #ifdef Q_OS_WIN
     const QString winFsp = platform::winFspInstallDir();
-    out << "WinFsp: " << (winFsp.isEmpty() ? QStringLiteral("not installed (needed to mount)") : winFsp) << "\n";
+    if (!winFsp.isEmpty())
+        out << "WinFsp: " << winFsp << "\n";
 #endif
+    // what the system lacks to mount (WinFsp, macFUSE, FUSE 2 helper, /dev/fuse)
+    const QStringList problems = mountPrerequisiteProblems();
+    out << "Mount prerequisites: " << (problems.isEmpty() ? QStringLiteral("ok") : QStringLiteral("missing")) << "\n";
+    for (const QString &p : problems)
+        out << "  " << p << "\n";
+    // decides what an update is (no network here: "update check" asks GitHub)
+    out << "This copy: " << update::installKindText(update::installKind()) << " (" << update::cpuArchitecture() << ")\n";
     out.flush();
     return text;
 }

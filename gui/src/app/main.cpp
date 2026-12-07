@@ -270,5 +270,7 @@ int main(int argc, char *argv[])
     }
 
     window.show();
+    // off unless turned on in Settings > Updates; after the window is up, so a slow network never delays it
+    QTimer::singleShot(4000, &window, &MainWindow::startupUpdateCheck);
     return app.exec();
 }

@@ -3,6 +3,7 @@ on:
   push:
     branches:
       - master
+      - windows-core
   pull_request:
     branches:
       - master
@@ -36,6 +37,52 @@ jobs:
         with:
           name: qt6-screenshots-linux
           path: build/screenshots
+  # The same build with each distribution's own Qt and compiler, and the LTFS
+  # core with its own autotools, FUSE 2, ICU and libxml2. Ubuntu 24.04 has the
+  # oldest Qt supported (6.4); Fedora, Tumbleweed and Arch the newest.
+  linux-distros:
+    name: GUI + LTFS core (${{ matrix.image }})
+    runs-on: ubuntu-latest
+    container: ${{ matrix.image }}
+    strategy:
+      fail-fast: false
+      matrix:
+        image:
+          - "ubuntu:24.04"
+          - "debian:13"
+          - "fedora:latest"
+          - "opensuse/tumbleweed:latest"
+          - "archlinux:latest"
+    steps:
+      - name: Git for the checkout
+        run: |
+          if command -v apt-get >/dev/null; then apt-get update -qq && apt-get install -y -qq git ca-certificates
+          elif command -v dnf >/dev/null; then dnf -y -q install git tar gzip
+          elif command -v zypper >/dev/null; then zypper -n -q install git tar gzip
+          elif command -v pacman >/dev/null; then pacman -Syu --noconfirm --needed git
+          fi
+      - name: Checkout repository
+        uses: actions/checkout@v4
+      - name: Build dependencies (distribution packages)
+        run: bash packaging/linux/install-build-deps.sh --core
+      - name: Configure and build the GUI
+        run: |
+          cmake -S gui -B build/gui -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build/gui
+      - name: Tests (core units, CLI, GUI functions)
+        run: QT_QPA_PLATFORM=offscreen ctest --test-dir build/gui --output-on-failure
+      - name: Self-test
+        run: ./build/gui/ltfs-gui-cli self-test
+      - name: Build the LTFS core and check a simulated tape
+        run: |
+          ./autogen.sh
+          ./configure --prefix="$PWD/build/ltfs" --disable-snmp
+          make -j"$(nproc)"
+          make install
+          export PATH="$PWD/build/ltfs/bin:$PATH" LD_LIBRARY_PATH="$PWD/build/ltfs/lib:$PWD/build/ltfs/lib64"
+          mkdir -p build/tape
+          mkltfs -e file -f -d build/tape -s CI0001 -n "CI test"
+          ./build/gui/ltfs-gui-cli tools --tools-dir "$PWD/build/ltfs/bin"
   gui-windows:
     name: Qt6 GUI (Windows, MSYS2 UCRT64)
     runs-on: windows-latest
@@ -70,9 +117,69 @@ jobs:
         with:
           name: qt6-screenshots-windows
           path: build/screenshots
+  # The release recipe, without the release: the Windows LTFS core (WinFsp,
+  # autotools), the app, the portable zip and the setup program, exactly as
+  # release-gui.yml builds them for a gui-v* tag.
+  windows-package:
+    name: Windows packages (LTFS core, portable zip, setup program)
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+      - name: Install WinFsp (the LTFS core builds against its FUSE headers)
+        shell: pwsh
+        run: |
+          choco install winfsp -y --no-progress
+          if (-not (Test-Path "C:\Program Files (x86)\WinFsp\inc\fuse\fuse.h")) {
+            Write-Error "WinFsp's developer files (inc\fuse) were not installed"
+            exit 1
+          }
+      - name: Set up MSYS2
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            autoconf-wrapper
+            automake-wrapper
+            libtool
+            make
+            zip
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-pkgconf
+            mingw-w64-ucrt-x86_64-qt6-base
+            mingw-w64-ucrt-x86_64-icu
+            mingw-w64-ucrt-x86_64-libxml2
+            mingw-w64-ucrt-x86_64-nsis
+      - name: Build, test and package
+        run: packaging/windows/build-windows.sh
+      - name: Build logs (when it failed)
+        if: failure()
+        run: |
+          for f in build/windows/ctest.log build/windows-core/autogen.log build/windows-core/configure.log build/windows-core/make.log; do
+            if [ -f "$f" ]; then echo "===== $f"; tail -n 60 "$f"; fi
+          done
+      - name: Upload packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: ltfs-gui-windows-x64
+          path: |
+            dist/*-portable.zip
+            dist/*-setup.exe
+            dist/SHA256SUMS-windows-x64.txt
   gui-macos:
-    name: Qt6 GUI (macOS)
-    runs-on: macos-latest
+    # Intel and Apple Silicon: both are supported, neither is optional.
+    name: Qt6 GUI (macOS, ${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15-intel, macos-latest]
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -84,6 +191,8 @@ jobs:
           cmake --build build/gui
       - name: Tests (core units, CLI, GUI functions)
         run: QT_QPA_PLATFORM=offscreen ctest --test-dir build/gui --output-on-failure -V
+      - name: CLI self-test
+        run: ./build/gui/ltfs-gui-cli self-test
   ltfs-build:
     name: LTFS build check (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
