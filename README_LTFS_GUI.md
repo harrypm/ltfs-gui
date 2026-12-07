@@ -4,6 +4,13 @@ A desktop app for LTO tape drives and LTFS volumes: find drives, mount and forma
 
 The app talks to drives directly with SCSI commands (pass-through), so it needs no `mt`, `sg3-utils`, `lsscsi` or `tapeinfo`. Mounting, formatting and checking run this repository's own `ltfs`, `mkltfs` and `ltfsck`.
 
+## Install
+
+- **Windows**: the setup program or the portable zip from a release tagged `gui-v...` on the [Releases page](https://github.com/harrypm/ltfs-gui/releases). Both hold the app, the LTFS core and the WinFsp installer.
+- **Linux, macOS**: built from source.
+
+[QUICKSTART.md](QUICKSTART.md) is the short version; [docs/INSTALL.md](docs/INSTALL.md) has every step, where to get a Windows package before the first release is published, updating, uninstalling and how a release is made.
+
 ## Platform status
 
 | | Linux | Windows | macOS |
@@ -37,7 +44,7 @@ The drive chosen at the top of the window is used by every tab. The status bar s
 ## Permissions
 
 - **Linux**: your user needs read/write access to `/dev/sg*` for the drive. On most distributions that is the `tape` group: `sudo usermod -aG tape $USER`, then log out and in. Where the drive's `/dev/sg*` node belongs to another group, or does not exist because the `sg` module is not loaded, the app says so; `packaging/linux` has a udev rule and a modules-load file for both ([details](docs/PLATFORMS.md)).
-- **Windows**: direct drive commands need Administrator rights. Use **Restart as Administrator** in the toolbar. A drive in use by another program (for example the HPE StoreOpen LTFS service) cannot be opened until that program releases it.
+- **Windows**: drive commands, and drive letters that Explorer can see, need Administrator rights, so LTFS Manager asks for them when it starts (Settings can turn that off; **Restart as Administrator** in the toolbar gets them later). A drive in use by another program (for example the HPE StoreOpen LTFS service) cannot be opened until that program releases it. A drive that LTFS itself has mounted is shown as "Mounted by LTFS at T:"; its drive tools are available again after unmounting.
 
 ## Windows: LTFS core and WinFsp
 

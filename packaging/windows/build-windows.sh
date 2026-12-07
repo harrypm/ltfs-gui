@@ -85,7 +85,10 @@ cp "$WINFSP_MSI" "$STAGE/redist/winfsp-${WINFSP_VERSION}.msi"
 
 cp "$ROOT/LICENSE" "$STAGE/LICENSE.txt"
 cp "$ROOT/NOTICES" "$STAGE/NOTICES.txt"
-cp "$ROOT/README_LTFS_GUI.md" "$STAGE/README.md"
+# the documents under their repository names and folders, so their links to each other work
+cp "$ROOT/README_LTFS_GUI.md" "$ROOT/QUICKSTART.md" "$STAGE/"
+mkdir -p "$STAGE/docs"
+cp "$ROOT/docs/INSTALL.md" "$ROOT/docs/PLATFORMS.md" "$STAGE/docs/"
 
 echo "== Licences of the bundled libraries"
 # Each DLL's MSYS2 package (Qt plugins sit in subfolders, as under

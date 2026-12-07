@@ -1,5 +1,7 @@
 # LTFS GUI Mounting Fixes Summary
 
+> **Historical.** This describes the earlier Python/tkinter GUI (`ltfs_gui.py`), which has been replaced by LTFS Manager (Qt 6) and removed from the repository. The files and scripts named below no longer exist. For the current app see [README_LTFS_GUI.md](README_LTFS_GUI.md).
+
 ## Overview
 
 This document summarizes the mounting fixes that have been implemented in the LTFS GUI to improve tape mounting reliability and compatibility.

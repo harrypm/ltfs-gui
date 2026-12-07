@@ -1,203 +1,82 @@
-# LTFS GUI Manager - Quick Start Guide
+# LTFS Manager: quick start
 
-## 🚀 Quick Installation
+From nothing to a mounted tape. The full install steps, with updating and uninstalling, are in [docs/INSTALL.md](docs/INSTALL.md); what the app can do is in [README_LTFS_GUI.md](README_LTFS_GUI.md).
+
+## 1. Install
+
+**Windows 10/11 (x64)**
+
+1. Get `ltfs-gui-<version>-windows-x64-setup.exe` (or the portable zip) from the [Releases page](https://github.com/harrypm/ltfs-gui/releases), from a release tagged `gui-v...`. Before the first release is published: [a CI build or your own build](docs/INSTALL.md#1-get-a-package).
+2. Run it. It installs LTFS Manager, the LTFS core and, if missing, WinFsp.
+3. Start **LTFS Manager** and accept the Administrator prompt (tape drives need it on Windows).
+
+**Linux** (Ubuntu 24.04, Debian 12 or newer, Fedora, openSUSE, Arch)
 
 ```bash
-# Clone or download LTFS with GUI
-git clone <repository_url>
-cd ltfs-release
+git clone https://github.com/harrypm/ltfs-gui.git && cd ltfs-gui
+sudo packaging/linux/install-build-deps.sh --core --run
 
-# Run the installation script
-./install_ltfs_gui.sh
+./autogen.sh && ./configure --disable-snmp && make -j"$(nproc)" && sudo make install && sudo ldconfig
+
+cmake -S gui -B build/gui -G Ninja -DCMAKE_BUILD_TYPE=Release && cmake --build build/gui && sudo cmake --install build/gui
+
+sudo modprobe sg
+sudo usermod -aG tape "$USER"    # then log out and in
 ```
 
-## 📋 Prerequisites Checklist
+**macOS**: the app builds and runs, but has no drive tools yet. See [docs/INSTALL.md](docs/INSTALL.md#macos).
 
-### Required Components
-- [ ] **LTFS installed** - `which ltfs` should return a path
-- [ ] **Python 3** - `python3 --version` 
-- [ ] **tkinter** - `python3 -c "import tkinter"`
-- [ ] **Tape drive connected** - Check `/dev/st*` devices exist
-- [ ] **User permissions** - Add to tape group: `sudo usermod -a -G tape $USER`
+## 2. Check that everything is found
 
-### Optional Diagnostic Tools (for full functionality)
-```bash
-# Install all diagnostic tools at once:
-sudo apt install sg3-utils mtx lsscsi sysstat
+```
+ltfs-gui-cli self-test
 ```
 
-## 🎯 First Time Setup
+You want to see your drive without an access error, `ltfs`, `mkltfs` and `ltfsck` with a path, and `Mount prerequisites: ok`. Anything missing is named with the fix. The app's Status tab shows the same.
 
-1. **Install the GUI**:
-   ```bash
-   ./install_ltfs_gui.sh
-   # Choose option 1 for global installation (recommended)
-   ```
+## 3. Mount a tape
 
-2. **Add yourself to tape group** (if not already done):
-   ```bash
-   sudo usermod -a -G tape $USER
-   # Log out and back in for this to take effect
-   ```
+1. Load the cartridge. The status bar shows its generation, barcode and volume name when the drive is ready.
+2. **Mount/Unmount** tab. Windows: drive letter `T:`. Linux: a folder under `~/LTFS`. Tick **Mount read-only** if you only want to read.
+3. **Mount Tape**, and give it a minute or more: the drive positions the tape and LTFS reads the index.
 
-3. **Launch the GUI**:
-   ```bash
-   ltfs-gui
-   # Or from applications menu: "LTFS Manager"
-   ```
+## 4. Copy files
 
-## 🎮 Quick Operations
+Use the **Browser** tab: this computer on one side, the tape on the other. It copies one file at a time in large blocks, checks each copy, and shows per file how long the tape took to reach it (seek) and to transfer it. Explorer or a file manager also works for copying.
 
-### Mount a Tape (Most Common)
-1. Launch LTFS GUI: `ltfs-gui`
-2. Go to **"Mount/Unmount"** tab
-3. Select your tape drive from dropdown
-4. Leave mount point as `/mnt/ltfs` (or choose custom)
-5. Click **"Mount Tape"**
-6. Wait for success message
-7. Access files at `/mnt/ltfs`
+## 5. Unmount
 
-### Format a New Tape
-1. Insert blank/reusable tape
-2. Go to **"Format Tape"** tab
-3. Select drive, optionally add label
-4. ⚠️ Check "Force format" if overwriting data
-5. Click **"Format Tape"** and confirm
+**Unmount Selected**, then wait for the message that the drive is free. LTFS writes the index to tape at unmount: do not eject the cartridge or switch the drive off before that.
 
-### Set Compression Mode
-1. Go to **"Compression Modes"** tab
-2. Select your drive
-3. Choose compression mode:
-   - **Default**: Good balance (recommended)
-   - **High**: Maximum compression, slower
-   - **Fast**: Speed optimized
-   - **None**: No compression
-   - **Legacy**: Compatibility mode
-4. Click **"Apply Compression Settings"**
+## A new tape
 
-### Run Diagnostics
-1. Go to **"Diagnostics"** tab
-2. Select your drive
-3. Start with **"Drive Status"** (basic check)
-4. Try **"Tape Status"** for health info
-5. Use **"Full Diagnostic"** for comprehensive testing
+**Format & Check** > **Format Tape** writes an empty LTFS volume. It takes a tape serial (six characters, normally the first six of the barcode label) and a volume name. Formatting erases the cartridge.
 
-## 🔧 Common Issues & Solutions
+## The same from a console
 
-### "Permission denied" errors
-```bash
-# Add yourself to tape group and restart session
-sudo usermod -a -G tape $USER
-# Then log out and back in
+```
+ltfs-gui-cli list                      # drives
+ltfs-gui-cli tape                      # the loaded cartridge
+ltfs-gui-cli mount T: --ro             # Linux: a folder instead of T:
+ltfs-gui-cli copy T:\Photos D:\Restore
+ltfs-gui-cli unmount T:
+ltfs-gui-cli format --serial ABC123 --name "Archive 3" --yes
 ```
 
-### "No tape drives found"
-```bash
-# Check if drives are detected
-ls -la /dev/st* /dev/nst*
-# Check system logs
-dmesg | grep -i tape
-```
+On Windows run these from an Administrator prompt, and add `--background` to `mount` to get the prompt back while the tape stays mounted. With more than one drive, pick one with `-d` (index from `list`, device path or serial). `ltfs-gui-cli --help` lists everything.
 
-### "Mount failed"
-- Ensure tape is LTFS-formatted (use Format tab if needed)
-- Check if another process is using the drive
-- Try ejecting and reinserting the tape
+## When something does not work
 
-### GUI won't start
-```bash
-# Test dependencies
-python3 -c "import tkinter; print('GUI support OK')"
-# Check if LTFS is in PATH
-which ltfs
-```
+| What you see | What to do |
+|---|---|
+| No usable tape drive (Windows) | Device Manager shows the drive under "Other devices": it has no tape driver. LTFS Manager offers to install Windows' LTO driver for it. |
+| Access denied, needs Administrator (Windows) | **Restart as Administrator** in the toolbar. |
+| "in use by another program" | Other tape software holds the drive (HPE StoreOpen's LTFS service, backup software). Close it or stop its service, then Refresh. |
+| "Mounted by LTFS at T:" | Not a fault: LTFS has the tape. The drive tools are available again after unmounting. |
+| Permission denied on `/dev/sg*` (Linux) | You are not yet in the group that owns the node (usually `tape`): `sudo usermod -aG tape "$USER"`, then log out and in. |
+| Drive listed without `/dev/sg*` (Linux) | `sudo modprobe sg`. Fedora, Arch and others do not load it by themselves. |
+| `fusermount` or `/dev/fuse` missing (Linux) | Install the FUSE 2 package of your distribution; `sudo modprobe fuse`. [Details](docs/PLATFORMS.md#mounting). |
+| WinFsp missing (Windows) | Run the setup program again, or `redist\winfsp-<version>.msi` from the portable folder. |
+| Mount fails | The output under the mounted list on the Mount tab has LTFS's own messages. `ltfs-gui-cli check` runs `ltfsck` on the tape. |
 
-## 📁 All Features Overview
-
-### Tab 1: Tape Drives
-- 📋 List all available tape drives
-- 🔍 Get detailed drive information
-- 🔄 Refresh drive list
-
-### Tab 2: Mount/Unmount  
-- 💾 Mount LTFS tapes to filesystem
-- 🔓 Safely unmount tapes
-- 📂 Open mounted tapes in file manager
-
-### Tab 3: Compression Modes
-- ⚙️ Configure tape compression settings
-- 📊 View compression mode descriptions
-- 🎛️ Apply settings to drives
-
-### Tab 4: Format Tape
-- 🆕 Format blank tapes with LTFS
-- 🏷️ Add optional tape labels
-- ⚠️ Force format existing tapes
-
-### Tab 5: Status
-- 📈 System and LTFS status overview
-- 🔄 Auto-refresh every 30 seconds
-- 📊 Mounted tapes summary
-
-### Tab 6: Diagnostics
-- 🔍 **Basic**: Drive status, tape health, position
-- 🧪 **Advanced**: Read/write tests, load/unload tests
-- 🛠️ **Maintenance**: Rewind, eject, tension release
-- 📊 **Utilities**: Reset, logs, error stats, firmware
-
-### Tab 7: Log
-- 📝 View all operation history
-- 💾 Save logs to file
-- 🗑️ Clear log display
-
-## 🎓 Pro Tips
-
-### Speed Up Operations
-- Use **Fast Compression** mode for regular backups
-- Use **Non-rewinding** devices (nst*) for multiple operations
-- Keep mount points persistent across sessions
-
-### Maintenance Best Practices
-- Run **Drive Status** check before important operations
-- Use **Tape Status** to monitor tape health
-- Run **Full Diagnostic** monthly for production drives
-- Always **Safely Unmount** before removing tapes
-
-### Troubleshooting Workflow
-1. **Basic Checks**: Drive Status → Tape Status
-2. **Connection Test**: Load/Unload Test
-3. **Performance Test**: Seek Test
-4. **Data Integrity**: Read/Write Test
-5. **Full Analysis**: Full Diagnostic Suite
-
-## 📞 Getting Help
-
-### Built-in Help
-- Check the **Log tab** for detailed error messages
-- Use **Drive Status** in Diagnostics for hardware issues
-- Review compression mode descriptions before changing settings
-
-### Documentation
-- Full documentation: `README_LTFS_GUI.md`
-- LTFS official docs for underlying functionality
-- System logs: `dmesg | grep -i tape`
-
-### Quick Diagnostics
-```bash
-# Test GUI functionality
-python3 test_ltfs_gui.py
-
-# Check tape devices
-ls -la /dev/st* /dev/nst*
-
-# Check permissions
-groups | grep tape
-
-# Test LTFS
-mt -f /dev/st0 status
-```
-
----
-
-**🎉 You're ready to go!** Start with mounting a tape and explore the other features as needed.
-
+The Log tab keeps everything the app did; the same text is in the log file in the app's data folder.

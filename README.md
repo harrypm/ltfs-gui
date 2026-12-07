@@ -1,10 +1,27 @@
-![](https://img.shields.io/github/issues/lineartapefilesystem/ltfs.svg)
-![GH Action status](https://github.com/LinearTapeFileSystem/ltfs/actions/workflows/build-centos8.yml/badge.svg)
 [![BSD License](http://img.shields.io/badge/license-BSD-blue.svg?style=flat)](LICENSE)
 
-# About this branch
+# LTFS and LTFS Manager
 
-This is the `master` branch of the LTFS project. At this time, this branch is used for version 2.5 development. So it wouldn't be stable a little. Please consider to follow the tree on `v2.4-stable` branch if you want to use stable codes.
+This repository holds two things:
+
+- **The LTFS core** (`ltfs`, `mkltfs`, `ltfsck`): a fork of the reference implementation at [LinearTapeFileSystem/ltfs](https://github.com/LinearTapeFileSystem/ltfs). Added here: a Windows build (MinGW-w64, mounted through WinFsp, with a Windows SCSI tape backend), and fixes found on the way.
+- **LTFS Manager** (`gui/`): a Qt 6 desktop app and command line for LTO drives and LTFS tapes on Windows, Linux and macOS. It mounts, formats and checks tapes with the core above, copies files on and off tape safely, and talks to the drive directly for status, cartridge memory, encryption and diagnostics.
+
+| To | Read |
+|---|---|
+| install it and mount a first tape | [QUICKSTART.md](QUICKSTART.md) |
+| install step by step, update, uninstall, publish a release | [docs/INSTALL.md](docs/INSTALL.md) |
+| see what LTFS Manager does, its command line, how to build it | [README_LTFS_GUI.md](README_LTFS_GUI.md) |
+| see what works on your system and what was tested | [docs/PLATFORMS.md](docs/PLATFORMS.md) |
+| use or build the LTFS core by itself | the rest of this file |
+
+Releases of LTFS Manager are tagged `gui-v<version>`. The tags starting with `v2.` come from the LTFS core's history.
+
+The rest of this file is the LTFS core's README from upstream, corrected where this fork differs.
+
+# About the LTFS core in this repository
+
+The core follows upstream's `master` branch, which is used for version 2.5 development and is less settled than a release. Upstream's `v2.4-stable` branch has the stable code.
 
 # What is the Linear Tape File System (LTFS)
 
@@ -126,12 +143,14 @@ These instructions will get a copy of the project up and running on your local m
 
 - Linux kernel 2.6 or later with FUSE support
 - GCC 4.8 or later (or Clang)
-- Python 3.6+ (for GUI and utilities)
+- Python only for the `ltfs_ordered_copy` utility
 - Tape drive with SCSI Generic (sg) support
 
 ### Required Dependencies
 
-Before building LTFS, you need to install the following dependencies:
+Before building LTFS, you need to install the following dependencies.
+
+On Debian/Ubuntu, Fedora/RHEL, openSUSE and Arch, `sudo packaging/linux/install-build-deps.sh --core` installs them in one step (`--run` adds the FUSE 2 mount helper, and without `--core` it installs only what LTFS Manager needs). The commands below do the same by hand.
 
 #### Ubuntu/Debian/Linux Mint Systems
 
@@ -154,9 +173,6 @@ sudo apt install libpthread-stubs0-dev
 # Install SNMP support (optional but recommended)
 sudo apt install libsnmp-dev
 
-# Install Python dependencies for GUI
-sudo apt install python3 python3-tk
-
 # For Ubuntu 20.04/22.04 and Debian 10/11 - fix missing icu-config
 sudo apt install libicu-dev
 # If icu-config is still missing, create a dummy:
@@ -174,19 +190,24 @@ fi
 sudo dnf groupinstall "Development Tools"
 sudo dnf install autoconf automake libtool pkgconfig
 sudo dnf install fuse-devel libxml2-devel libuuid-devel libicu-devel
-sudo dnf install net-snmp-devel python3 python3-tkinter
+sudo dnf install net-snmp-devel
+# genrb (ICU's resource compiler) is in its own package
+sudo dnf install icu
 
 # For CentOS 7 (older)
 sudo yum groupinstall "Development Tools"
 sudo yum install autoconf automake libtool pkgconfig
 sudo yum install fuse-devel libxml2-devel libuuid-devel libicu-devel
-sudo yum install net-snmp-devel python3 python3-tkinter
+sudo yum install net-snmp-devel
 
 # For Fedora (latest)
 sudo dnf groupinstall "Development Tools" "Development Libraries"
 sudo dnf install autoconf automake libtool pkgconfig
 sudo dnf install fuse-devel libxml2-devel libuuid-devel libicu-devel
-sudo dnf install net-snmp-devel python3 python3-tkinter
+sudo dnf install net-snmp-devel
+# genrb is in "icu"; ICU's pkgdata compiles the message bundles with Fedora's
+# hardening flags, which come with redhat-rpm-config
+sudo dnf install icu redhat-rpm-config
 ```
 
 #### ArchLinux
@@ -194,7 +215,7 @@ sudo dnf install net-snmp-devel python3 python3-tkinter
 ```bash
 sudo pacman -S base-devel autoconf automake libtool pkgconfig
 sudo pacman -S fuse2 libxml2 util-linux-libs icu
-sudo pacman -S net-snmp python python-tk
+sudo pacman -S net-snmp
 ```
 
 ### Minimum Version Requirements
@@ -204,7 +225,6 @@ sudo pacman -S net-snmp python python-tk
 - **UUID library**: >= 1.36 (Linux), >= 1.6 (macOS)
 - **ICU**: >= 0.21
 - **net-snmp**: >= 5.3 (optional)
-- **Python**: >= 3.6 (for GUI)
 
 ## Build and install on Linux
 
@@ -212,8 +232,8 @@ sudo pacman -S net-snmp python python-tk
 
 ```bash
 # Clone the repository (if not already done)
-git clone https://github.com/LinearTapeFileSystem/ltfs.git
-cd ltfs
+git clone https://github.com/harrypm/ltfs-gui.git
+cd ltfs-gui
 
 # Generate configure script
 ./autogen.sh
@@ -293,17 +313,20 @@ which ltfs mkltfs
 ltfs -o device_list
 ```
 
-#### 3. Install LTFS GUI (optional)
+#### 3. Build and install LTFS Manager (optional)
+
+The desktop app and its command line, `ltfs-gui` and `ltfs-gui-cli`. Needs Qt 6.4 or newer; `packaging/linux/install-build-deps.sh` installs it.
 
 ```bash
-# Using the installation script
-./install_ltfs_gui.sh
+cmake -S gui -B build/gui -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build/gui
+sudo cmake --install build/gui
 
-# Or manually
-chmod +x ltfs_gui.py
-cp ltfs_gui.py ~/.local/bin/ltfs-gui
-cp ltfs-gui.desktop ~/.local/share/applications/
+# what it found: drives, the LTFS programs, anything missing for mounting
+ltfs-gui-cli self-test
 ```
+
+[docs/INSTALL.md](docs/INSTALL.md#linux) has the whole sequence, including access to the drive.
 
 ## Troubleshooting Common Issues
 
@@ -407,12 +430,25 @@ sudo udevadm trigger
 # Ubuntu/Debian
 sudo apt install icu-devtools
 
-# RHEL/CentOS/Fedora
-sudo dnf install libicu-devel
+# RHEL/CentOS/Fedora, openSUSE: the tools are in "icu", not in libicu-devel
+sudo dnf install icu
 
 # Verify tools are available
 which genrb pkgdata
 ```
+
+#### Problem: "cannot read spec file '/usr/lib/rpm/redhat/redhat-hardened-cc1'" (Fedora)
+
+ICU's `pkgdata` compiles the message bundles with the distribution's hardening flags.
+
+**Solution:**
+```bash
+sudo dnf install redhat-rpm-config
+```
+
+#### Problem: "undefined reference to `ures_getStringByKey_...'" or "`ucnv_fromUChars_...'" when linking libltfs
+
+The link line has `-licui18n` without `-licuuc` (Arch, openSUSE). This fork's `configure.ac` asks for both; run `./autogen.sh` and `./configure` again after updating the source.
 
 #### Problem: Compilation errors with newer GCC
 
@@ -429,24 +465,18 @@ export CFLAGS="-Wno-error=stringop-truncation"
 ./configure
 ```
 
-### Python GUI Issues
+### LTFS Manager Issues
 
-#### Problem: "tkinter not found" or GUI won't start
+#### Problem: the app does not find the drive, the LTFS programs, or cannot mount
 
 **Solution:**
 ```bash
-# Ubuntu/Debian/Linux Mint
-sudo apt install python3-tk
-
-# RHEL/CentOS/Fedora
-sudo dnf install python3-tkinter
-
-# Test tkinter
-python3 -c "import tkinter; print('tkinter OK')"
-
-# Run GUI test
-python3 test_ltfs_gui.py
+# Prints the drives with any access error, where ltfs/mkltfs/ltfsck were
+# found, and what is missing for mounting, each with what to do about it
+ltfs-gui-cli self-test
 ```
+
+[QUICKSTART.md](QUICKSTART.md#when-something-does-not-work) lists the usual causes.
 
 ### Runtime Issues
 
@@ -491,24 +521,13 @@ mkltfs --help
 # Test device detection (with tape drive connected)
 ltfs -o device_list
 
-# Test GUI (if installed)
-./ltfs_gui.py
-
-# Run comprehensive test
-./test_ltfs_gui.py
+# LTFS Manager (if installed): drives, LTFS programs and mount prerequisites
+ltfs-gui-cli self-test
 ```
-
-## Quick Install Script
-
-For a one-command installation on Ubuntu/Debian/Linux Mint:
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/LinearTapeFileSystem/ltfs/master/scripts/install-ubuntu.sh | bash
-```
-
-**Note:** Always review scripts before running them. The above is an example - create your own install script as needed.
 
 ### Buildable Linux distributions
+
+This fork's CI builds the core on Ubuntu 22.04 and 24.04, Debian 13, Fedora, openSUSE Tumbleweed and Arch, and formats a simulated tape with it ([docs/PLATFORMS.md](docs/PLATFORMS.md#tested-distributions)). The table below is upstream's.
 
   | Dist                               | Arch    | Status                                                                                                                           |
   |:----------------------------------:|:-------:|:--------------------------------------------------------------------------------------------------------------------------------:|
@@ -530,6 +549,10 @@ curl -fsSL https://raw.githubusercontent.com/LinearTapeFileSystem/ltfs/master/sc
 Currently, automatic build checking is working on GitHub Actions and Travis CI.
 
 For Ubuntu20.04 and Debian10, dummy `icu-config` is needed in the build machine. See Issue [#153](https://github.com/LinearTapeFileSystem/ltfs/issues/153).
+
+## Build on Windows
+
+The core builds for Windows in an MSYS2 UCRT64 shell (MinGW-w64), against WinFsp's FUSE headers, and is mounted as a drive letter through WinFsp. `packaging/windows/build-core.sh` builds it and stages `ltfs.exe`, `mkltfs.exe`, `ltfsck.exe`, the plugins and message files as one relocatable folder; `packaging/windows/build-windows.sh` builds that together with LTFS Manager into the portable zip and the setup program. What is needed is listed in [README_LTFS_GUI.md](README_LTFS_GUI.md#building).
 
 ## Build and install on OSX (macOS)
 

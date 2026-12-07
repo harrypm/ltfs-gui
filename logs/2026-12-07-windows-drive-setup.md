@@ -147,3 +147,17 @@ Package rebuilt first (ctest 5/5). Elevated script (UAC) using only dist/: ltfs-
 - `258fc92` on `windows-core`, pushed. CI now also runs on pushes to that branch.
 - GitHub CI on `258fc92`: 11 of 12 jobs passed: GUI on Windows, on Linux (Qt 6.8.3), on macOS Intel and Apple Silicon (the previous macOS failure on master was the dialog-title test); GUI + LTFS core in ubuntu:24.04, debian:13, fedora and archlinux containers; the LTFS build checks; and `windows-package` (WinFsp from Chocolatey, the Windows LTFS core, portable zip and setup program built on the runner, so the release recipe works there). Failed: openSUSE Tumbleweed, the `busybox-gawk` conflict above; fixed in the follow-up commit.
 - The upstream build jobs (CentOS 8, Debian 9/10, Fedora 28, Ubuntu 16.04/18.04/20.04) passed as before.
+
+- GitHub CI on the follow-up commit `e7904e0`: all 12 jobs passed, openSUSE included.
+
+## README and install documents
+
+> Update readme and install workflow docs
+
+- `docs/INSTALL.md` (new): Windows (where the packages come from before and after the first release, setup program, portable zip, first start, first tape, agent, updating, uninstalling), Linux and macOS from source, and how a release is published (tag `gui-v<version>` -> workflow -> draft -> publish).
+- `QUICKSTART.md`: rewritten. It still described the removed Python/tkinter GUI (`install_ltfs_gui.sh`, `python3-tk`).
+- `README.md`: opens with what this repository is (LTFS core fork + LTFS Manager) and where to read what; upstream's badges for upstream's repository removed; the Python GUI steps and troubleshooting replaced by LTFS Manager's; a "one-command install" pointing at a script that never existed removed; clone address, Fedora packages (`icu`, `redhat-rpm-config`), the ICU link error and a Windows build section added.
+- `README_LTFS_GUI.md`: Install section; Windows permissions as they are now (asks at start; "Mounted by LTFS at T:").
+- `MOUNTING_FIXES_SUMMARY.md` marked historical (it is about `ltfs_gui.py`); `docs/README.md` lists the new documents.
+- The Windows package now carries `README_LTFS_GUI.md`, `QUICKSTART.md`, `docs/INSTALL.md` and `docs/PLATFORMS.md` under their repository names (it had the app README renamed to `README.md`, which broke the links between them).
+- Checked: every relative link and anchor in the seven documents resolves (script); the package build passes and contains the four files. The install steps themselves are the ones the container runs and the Windows tests exercised; nobody has followed the written guide start to finish on a clean machine.
