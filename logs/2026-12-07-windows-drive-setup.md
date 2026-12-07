@@ -63,3 +63,87 @@ Package rebuilt first (ctest 5/5). Elevated script (UAC) using only dist/: ltfs-
 - unmount: Ctrl+C, ltfs exit 0, T: gone; no index write (not dirty).
 - Remaining info-level notes: LOGSENSE page 0x37 and one MODESENSE page are not supported by the HP (Invalid Field in CDB) - harmless.
 - Not covered: writing (FA0002 is write protected) and encryption set/clear on the drive.
+
+## Cleanup pass, Linux distributions, macOS, updater
+
+> Do a cleanup pass, add considerations for wide Linux distro support and MacOS support
+> Add update call and check function, I assume windwos build has a portable and an installer also
+
+(Yes: `packaging/windows/build-windows.sh` makes both `ltfs-gui-<version>-windows-x64-portable.zip` and `...-setup.exe`.)
+
+### Cleanup
+
+- Removed dead code (`ToolProcess::useHiddenConsole/interrupt`), one helper for "does the agent hold this letter" in the Mount tab, registry access through one function, `schtasks` helper Windows-only.
+- Bug: a GUI mount could overwrite the agent's status icon (ownership test only knew `ltfs-gui.exe`); the letter note called our own label "another program's". Both fixed.
+- macOS showed two real faults: `CopyEngine` trusted `QStorageInfo::isReadOnly()`, which answers for the sealed system volume there (every copy refused: "0 copied"); it now tries to create a file before believing "read-only". The GUI test looked for a dialog *title*, which macOS message boxes do not have; it checks the text now.
+- `ltfs-gui-cli tools` printed LTFS's locale warning as the version; it prints the version line.
+- Unused lambda capture (clang warning), stale comments, `include(GNUInstallDirs)` before its first use, README platform table (it still said the Windows SCSI backend was "in development").
+- CLI help: the update lines had landed inside the agent lines.
+
+### Linux distributions
+
+- Qt minimum lowered to 6.4 (Ubuntu 24.04, Debian 12): `colorScheme()` fallback in Theme.cpp.
+- `mountPrerequisiteProblems()`: `/dev/fuse`, the FUSE 2 helper `fusermount` (FUSE 3 alone installs only `fusermount3` on some distributions), WinFsp, macFUSE. Advisory on Linux, blocking on Windows/macOS. In the self-test.
+- Drives without a `/dev/sg*` node are listed with the reason (`sg` module not loaded: Fedora, Arch); the permission hint names the group that really owns the node.
+- `packaging/linux`: `60-ltfs-gui-tape.rules`, `ltfs-gui-sg.conf` (CMake `-DLTFS_GUI_INSTALL_SYSTEM_FILES=ON`), `install-build-deps.sh` (Debian/Ubuntu, Fedora/RHEL, openSUSE, Arch; `--core`, `--run`).
+- `.gitattributes`: a Windows checkout handed `autogen.sh` to Linux with CRLF ("required file not found").
+- Tested in containers (x86_64, distribution packages only, 2026-12-07):
+
+  - Ubuntu 24.04.5 LTS: Qt 6.4.2, GCC 13.3.0; GUI build ok (0 warnings), tests 5 of 5; LTFS core builds; simulated tape ok; dependency script ok.
+  - Debian 13 (trixie): Qt 6.8.2, GCC 14.2.0; GUI build ok (0 warnings), tests 5 of 5; LTFS core builds; simulated tape ok; dependency script ok.
+  - Fedora Linux 45: Qt 6.11.2, GCC 16.2.1; GUI build ok (0 warnings), tests 5 of 5; LTFS core builds; simulated tape ok; dependency script ok.
+  - openSUSE Tumbleweed: Qt 6.12.1, GCC 16.2.1; GUI build ok (0 warnings), tests 5 of 5; LTFS core builds; simulated tape ok; dependency script ok.
+  - Arch Linux: Qt 6.12.1, GCC 16.2.1; GUI build ok (0 warnings), tests 5 of 5; LTFS core builds; simulated tape ok; dependency script ok.
+
+  Containers have no tape drive and no `/dev/fuse`: building, tests, simulated tape only.
+
+### macOS
+
+- Drive listing from the I/O Registry (`DriveEnumeratorMac.cpp`, same match as the LTFS `iokit` backend, device name = index). Compiled and run on an Intel Mac without a tape drive: empty list, never seen a real drive.
+- `ltfsProcessRunning` without `/proc` (`ps`), `diskutil unmount` as second unmount command, macFUSE check.
+- Intel Mac, macOS 15.8.2, Homebrew qtbase 6.12.1, Apple clang 17: builds without warnings, ctest 5/5, `update check` reaches GitHub.
+- Still missing: drive tools (IOKit SCSITask), LTFS core build/bundle, signed .app/.dmg.
+
+### Updater (core/Updater, Settings > Updates, `ltfs-gui-cli update`)
+
+- This fork's GitHub releases are the LTFS core's tags (`v2.4.9.1-10524` ...), and it has none of its own yet. LTFS Manager's releases are `gui-v<version>`; everything else is ignored, drafts too.
+- Check: one anonymous GET of `api.github.com/repos/harrypm/ltfs-gui/releases` (User-Agent `LTFS-Manager/<version>`), only on request; the at-start check is off by default and at most daily.
+- Install kind decides the package: setup program (registry `HKLM\Software\ltfs-gui\InstallDir` == program folder), portable (LICENSE.txt + `ltfs\bin` next to the program), AppImage (`$APPIMAGE`), else release page.
+- A download is kept only if its SHA-256 equals the release API's `digest` for the asset (GitHub computes it; seen on a real release: the WinFsp MSI's digest equals the hash pinned in build-windows.sh), else a `SHA256SUMS*` asset. `.part` file, removed on any failure. Downloads only from https github.com.
+- Install: setup program started through the shell (it elevates itself) with the file locked and re-hashed first; refused while a tape is mounted. Portable: zip unpacked (`tar.exe`, else PowerShell) into a new folder next to the running one, never over an existing folder; the agent's logon task is re-pointed only if it starts the agent of *this* folder.
+- Installer: waits (Retry/Cancel) while `ltfs-gui.exe`, the agent or `ltfs.exe` of the old version is running, instead of replacing half a folder; an update leaves the Explorer agent off if it was off.
+- `LTFS_GUI_UPDATE_FEED=<file or URL>` reads a release list from elsewhere: the unit test (`updateDownload`) and the end-to-end test use it with `file:` addresses.
+- Verified on Windows from a freshly built package: live check ("No LTFS Manager release has been published yet"), and against a local 9.9.9 feed: check, download of the setup program (same bytes, not run), wrong digest refused and nothing left behind, portable install into `ltfs-gui-9.9.9-windows-x64` (169 of 169 files, its CLI runs with a clean PATH), second install refused before downloading, the real agent task untouched.
+- Not run: the setup program started by the updater (it would open the installer on the desktop), the Settings buttons by hand, AppImage/macOS paths beyond the unit test, the release workflow.
+
+### CI
+
+- `ci.yml`: new `linux-distros` matrix (ubuntu:24.04, debian:13, fedora, openSUSE Tumbleweed, Arch: GUI + tests + LTFS core + simulated tape), macOS on `macos-15-intel` and `macos-latest`, and `windows-package`: WinFsp + the Windows LTFS core + portable zip + setup program, the release recipe without the release. Also runs on pushes to `windows-core`.
+- `release-gui.yml`: tag `gui-v*` -> Windows packages -> draft release. Same steps as `windows-package`; the release step itself has never run.
+- `docs/PLATFORMS.md`: per-platform status, packages per distribution, device access, what is missing.
+
+## "In use by another program" when it is only LTFS
+
+> continue and tidy up the in-use by anouther program warning when its just LTFS
+
+- Cause: LTFS Manager started while the agent (or an earlier LTFS Manager) has the tape mounted lists the drive, cannot open it (LTFS owns it: sharing violation), and showed the operating system's reason in red in the status bar, the Drives tab and the log: "\\.\Tape0 is in use by another program (an LTFS service such as HPE StoreOpen, backup software, or another LTFS Manager)".
+- `ltfsMountPointOf(drive)` / `markLtfsMounts(drives)` (core/LtfsTools): FUSE mounts plus the recorded background mounts. `DriveInfo::mountedAt`, `DriveInfo::accessText()`.
+- Now: drive list "... (mounted at T:)", Drives tab "Mounted by LTFS at T:", status bar "Mounted by LTFS at T: (volume name)" in the normal colour and shown at once (it asks the drive nothing, so it does not wait for the 5 s poll or the polling setting). When the tape is unmounted the drive is looked at again by itself. CLI `list` and the self-test say the same.
+- The real "someone else has it" text is shorter and says what to do. A mount that fails because LTFS already has the tape says where it is mounted.
+- Agent: a tape mounted at another letter from the Mount tab is "Tape mounted at X:" with the mounted icon (new state `mountedElsewhere`), not "Tape drive in use" with the warning icon.
+- Checked with the real drive while the agent had the tape mounted read-only at T: (non-elevated dev build): `ltfs-gui-cli list` prints "access: Mounted by LTFS at T: (the drive tools are available again after unmounting)."; screenshots show the combo, the Drives tab and a green status bar with the volume name. Not checked: the transition back after an unmount, and the agent's new state (no second mount was made).
+
+### Found by the distribution runs (LTFS core)
+
+- Arch and openSUSE: `libltfs` did not link (`undefined reference to ures_getStringByKey_78`, `ucnv_fromUChars_78`). `configure.ac` asked pkg-config for `icu-i18n` only; there that gives `-licui18n` without `-licuuc`. It asks for `icu-i18n icu-uc` now.
+- Fedora: ICU's `pkgdata` compiles the message bundles with Fedora's hardening flags, which need the `redhat-rpm-config` package; `genrb` itself is in `icu`. Both are in `install-build-deps.sh` and docs/PLATFORMS.md.
+- Arch and openSUSE (GUI test): "tab labels are drawn in full" failed with 0 px for the first three tabs. Their default font is wider, the tab bar no longer fits the window and scrolls, and the test measured tabs that were scrolled out of view. The test now selects such a tab (which scrolls it in) before measuring.
+- openSUSE on GitHub's runner: after `zypper install git`, the image has `busybox-gawk`, which conflicts with the real `gawk` Qt's development packages need, and zypper stops to ask. `install-build-deps.sh` swaps it first. Reproduced and checked in a local container.
+
+## Commit, push, GitHub CI
+
+> fix the bugs update release actions and CI tests commit and push
+
+- `258fc92` on `windows-core`, pushed. CI now also runs on pushes to that branch.
+- GitHub CI on `258fc92`: 11 of 12 jobs passed: GUI on Windows, on Linux (Qt 6.8.3), on macOS Intel and Apple Silicon (the previous macOS failure on master was the dialog-title test); GUI + LTFS core in ubuntu:24.04, debian:13, fedora and archlinux containers; the LTFS build checks; and `windows-package` (WinFsp from Chocolatey, the Windows LTFS core, portable zip and setup program built on the runner, so the release recipe works there). Failed: openSUSE Tumbleweed, the `busybox-gawk` conflict above; fixed in the follow-up commit.
+- The upstream build jobs (CentOS 8, Debian 9/10, Fedora 28, Ubuntu 16.04/18.04/20.04) passed as before.

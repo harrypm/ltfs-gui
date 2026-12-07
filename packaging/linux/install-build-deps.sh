@@ -61,6 +61,12 @@ case "$FAMILY" in
     PKGS="gcc-c++ cmake ninja qt6-base-devel"
     [[ $CORE = 1 ]] && PKGS+=" make automake autoconf libtool pkg-config fuse-devel libxml2-devel libuuid-devel libicu-devel icu"
     [[ $RUN = 1 ]] && PKGS+=" fuse"
+    # Minimal images (containers) can carry busybox-gawk, which conflicts with
+    # the real gawk that Qt's development packages need; zypper then stops and
+    # asks. Swap it first. Desktop installations have gawk already.
+    if rpm -q busybox-gawk >/dev/null 2>&1; then
+      $SUDO zypper -n -q install --force-resolution gawk
+    fi
     # shellcheck disable=SC2086
     $SUDO zypper -n -q install $PKGS
     ;;
