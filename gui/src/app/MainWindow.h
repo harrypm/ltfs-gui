@@ -3,6 +3,7 @@
 #include "app/Widgets.h"
 
 #include <QMainWindow>
+#include <QSet>
 #include <QTimer>
 
 class QComboBox;
@@ -33,4 +34,6 @@ private:
     QLabel *m_activity = nullptr;
     QTimer m_poll;
     bool m_pollEnabled = true;
+    QSet<QString> m_driverOffered; // PnP instance IDs already asked about this session
+    void offerMissingDrivers();
 };

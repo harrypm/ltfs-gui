@@ -1790,7 +1790,12 @@ ssize_t _unified_insert_new_request(const char *buf, off_t offset, size_t count,
 	if (new_req->offset + new_req->count > dpr->file_size)
 		dpr->file_size = new_req->offset + new_req->count;
 
-	return (ssize_t)count;
+	/* Only one cache block was taken. The callers loop on the rest; returning
+	 * 'count' dropped everything past the first block of a write larger than
+	 * the block size (WinFsp passes application writes of 1 MiB and more
+	 * straight through, where Linux FUSE splits them to 128 KiB). Same fix as
+	 * upstream release v2.4.9.0. */
+	return (ssize_t)copy_count;
 }
 
 /**

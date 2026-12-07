@@ -1,7 +1,10 @@
 #include "app/DrivesTab.h"
 
 #include "app/DriveModel.h"
+#include "app/DriverPrompt.h"
 #include "app/JobRunner.h"
+
+#include "core/DriverSetup.h"
 
 #include <QHBoxLayout>
 #include <QHeaderView>
@@ -45,6 +48,23 @@ DrivesTab::DrivesTab(const AppContext &ctx, QWidget *parent)
     auto *rewind = new QPushButton(QStringLiteral("Rewind Tape"));
     for (QPushButton *b : {refresh, info, load, eject, rewind})
         buttons->addWidget(b);
+#ifdef Q_OS_WIN
+    auto *installDriver = new QPushButton(QStringLiteral("Install Driver"));
+    installDriver->setToolTip(QStringLiteral("Install Windows' built-in LTO tape driver for the selected drive "
+                                             "(for drives listed under \"Other devices\" in Device Manager)."));
+    buttons->addWidget(installDriver);
+    auto updateDriverButton = [this, installDriver] {
+        const DriveInfo *d = m_ctx.drives->current();
+        installDriver->setEnabled(d && driversetup::canInstallBuiltInDriver(*d));
+    };
+    connect(installDriver, &QPushButton::clicked, this, [this] {
+        if (const DriveInfo *d = requireDrive(this, m_ctx.drives))
+            offerDriverSetup(this, m_ctx.drives, *d, false);
+    });
+    connect(m_ctx.drives, &DriveModel::drivesChanged, this, updateDriverButton);
+    connect(m_ctx.drives, &DriveModel::currentChanged, this, updateDriverButton);
+    updateDriverButton();
+#endif
     buttons->addStretch();
     layout->addLayout(buttons);
 

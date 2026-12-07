@@ -174,6 +174,20 @@ inline static uint64_t get_time_stamp(_time_stamp_t* start)
 }
 
 #elif defined(mingw_PLATFORM)
+/* Windows: nanoseconds from QueryPerformanceCounter (arch/win/win_util.c) */
+typedef uint64_t _time_stamp_t;
+
+extern void __get_time(_time_stamp_t* t);
+
+inline static uint64_t get_time_stamp(_time_stamp_t* start)
+{
+	_time_stamp_t now;
+
+	__get_time(&now);
+
+	return (uint64_t)(now - *start);
+}
+
 #else /* Linux */
 typedef struct timespec _time_stamp_t;
 

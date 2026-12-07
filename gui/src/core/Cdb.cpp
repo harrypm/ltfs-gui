@@ -143,6 +143,27 @@ QByteArray writeAttribute(uint8_t partition, uint32_t parameterListLength, bool 
     return c;
 }
 
+QByteArray securityProtocolIn(uint8_t protocol, uint16_t specific, uint32_t allocation)
+{
+    QByteArray c = zeros(12);
+    put(c, 0, 0xA2);
+    put(c, 1, protocol);
+    writeBE(c, 2, 2, specific);
+    // byte 4: INC_512 = 0 (lengths in bytes)
+    writeBE(c, 6, 4, allocation);
+    return c;
+}
+
+QByteArray securityProtocolOut(uint8_t protocol, uint16_t specific, uint32_t transferLength)
+{
+    QByteArray c = zeros(12);
+    put(c, 0, 0xB5);
+    put(c, 1, protocol);
+    writeBE(c, 2, 2, specific);
+    writeBE(c, 6, 4, transferLength);
+    return c;
+}
+
 QByteArray read6Variable(uint32_t length, bool suppressIli)
 {
     QByteArray c = zeros(6);

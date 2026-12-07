@@ -160,6 +160,7 @@ root:table {
 		14121I:string { "Index will be captured at %s at update" }
 		14122I:string { "Index will not be captured." }
 		14123W:string { "The main function of FUSE returned error (%d)." }
+		14124E:string { "WinFsp is not installed. Mounting on Windows needs WinFsp (%s)." }
 
 		// 14150 - 14199 are reserved for LE+
 

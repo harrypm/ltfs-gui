@@ -29,6 +29,9 @@ QByteArray logSense(uint8_t page, uint8_t subpage, uint16_t allocation, uint8_t 
 QByteArray readAttribute(uint8_t serviceAction, uint8_t partition, uint16_t firstAttribute, uint32_t allocation);
 // WRITE ATTRIBUTE (8Dh) with write-through (WTC) set, as libltfs does.
 QByteArray writeAttribute(uint8_t partition, uint32_t parameterListLength, bool writeThrough = true);
+// SECURITY PROTOCOL IN / OUT (SPC-4; protocol 20h = tape data encryption, SSC-4)
+QByteArray securityProtocolIn(uint8_t protocol, uint16_t specific, uint32_t allocation);
+QByteArray securityProtocolOut(uint8_t protocol, uint16_t specific, uint32_t transferLength);
 // READ(6)/WRITE(6) in variable-block mode.
 QByteArray read6Variable(uint32_t length, bool suppressIli = true);
 QByteArray write6Variable(uint32_t length);

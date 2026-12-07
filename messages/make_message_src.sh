@@ -3,6 +3,13 @@
 set -e
 
 KERNEL_NAME=`uname -s`
+# MSYS2 MinGW-w64 shells report MINGW64_NT-<ver> / UCRT64_NT-<ver> /
+# CLANG64_NT-<ver>: the Windows build loads <bundle>.dat files at run time.
+case $KERNEL_NAME in
+	MINGW64_NT*|UCRT64_NT*|CLANG64_NT*|CLANGARM64_NT*)
+		KERNEL_NAME=WINDOWS_DAT
+		;;
+esac
 if [ "$KERNEL_NAME" = "Darwin" ]; then
 	ICU_FRAMEWORK=/Library/Frameworks/ICU.framework
 
@@ -61,9 +68,23 @@ make_obj() {
 	${GENRB} -d work -q *.txt
 	cd work
 	ls *.res >packagelist.txt
-	${PKGDATA} -p ${BASENAME} -m static -q packagelist.txt >/dev/null
+	case $KERNEL_NAME in
+		WINDOWS_DAT)
+			# one common-format .dat per bundle, opened by name at run time
+			# (ltfslogging.c, mingw_PLATFORM); the link-time archive stays empty
+			${PKGDATA} -p ${BASENAME} -m common -q packagelist.txt >/dev/null
+			mv ${BASENAME}.dat ../../
+			printf '!<arch>
+' > ../../lib${BASENAME}_dat.a
+			;;
+		*)
+			${PKGDATA} -p ${BASENAME} -m static -q packagelist.txt >/dev/null
+			;;
+	esac
 
 	case $KERNEL_NAME in
+		WINDOWS_DAT)
+			;;
 		MINGW32_NT*)
 			mv ${BASENAME}.dat ../../
 			;;

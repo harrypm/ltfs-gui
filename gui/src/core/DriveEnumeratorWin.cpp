@@ -4,7 +4,9 @@
 //  2. Every HBA (\\.\Scsi0: .. \\.\Scsi63:) via IOCTL_SCSI_GET_INQUIRY_DATA,
 //     to find sequential-access devices that have no tape class driver
 //     loaded (they are only reachable through the HBA, as scsi:P:B:T:L).
-// Opening HBAs needs Administrator rights; without them only step 1 runs.
+//  3. Plug and Play devnodes of SCSI sequential devices the first two steps
+//     did not reach (no driver, no rights): listed with the reason.
+// Opening HBAs needs Administrator rights; without them steps 1 and 3 run.
 
 #include "core/DriveInfo.h"
 
@@ -12,6 +14,8 @@
 #include "core/ScsiDevice.h"
 #include "core/ScsiParsers.h"
 #include "core/TapeDrive.h"
+
+#include <QRegularExpression>
 
 #include <windows.h>
 #include <setupapi.h>
@@ -44,6 +48,14 @@ QString registryString(HDEVINFO set, SP_DEVINFO_DATA *data, DWORD property)
 {
     wchar_t buffer[512] = {};
     if (SetupDiGetDeviceRegistryPropertyW(set, data, property, nullptr, reinterpret_cast<PBYTE>(buffer), sizeof(buffer) - sizeof(wchar_t), nullptr))
+        return QString::fromWCharArray(buffer);
+    return {};
+}
+
+QString instanceId(HDEVINFO set, SP_DEVINFO_DATA *data)
+{
+    wchar_t buffer[512] = {};
+    if (SetupDiGetDeviceInstanceIdW(set, data, buffer, 511, nullptr))
         return QString::fromWCharArray(buffer);
     return {};
 }
@@ -96,9 +108,37 @@ void addTapeClassDevices(QList<Found> &found)
         if (f.address.valid())
             f.info.interfaces << QStringLiteral("\\\\.\\Scsi%1: (%2)").arg(f.address.port).arg(f.address.text());
         f.info.product = friendly; // replaced by INQUIRY data when the drive answers
+        f.info.pnpInstanceId = instanceId(set, &devinfo);
         found << f;
     }
     SetupDiDestroyDeviceInfoList(set);
+
+    // Without Administrator rights Windows refuses even a query-only open of
+    // a tape device, so the device number stays unknown and the interface
+    // path is used. When that is unambiguous (one such drive, one TapeN
+    // name defined), name it \\.\TapeN, which needs no open.
+    QList<int> unnumbered;
+    for (int i = 0; i < found.size(); ++i) {
+        if (!found[i].info.controlPath.startsWith(QLatin1String("\\\\.\\Tape")))
+            unnumbered << i;
+    }
+    if (unnumbered.size() == 1) {
+        QStringList names;
+        wchar_t target[512];
+        for (int n = 0; n < 64; ++n) {
+            const QString name = QStringLiteral("Tape%1").arg(n);
+            if (QueryDosDeviceW(reinterpret_cast<LPCWSTR>(name.utf16()), target, 512))
+                names << name;
+        }
+        int numbered = static_cast<int>(found.size()) - 1;
+        if (names.size() == 1 && numbered == 0) {
+            DriveInfo &info = found[unnumbered.first()].info;
+            const QString path = QStringLiteral("\\\\.\\%1").arg(names.first());
+            info.interfaces.prepend(path);
+            info.controlPath = path;
+            info.ltfsDevName = path;
+        }
+    }
 }
 
 // Returns true if at least one HBA could be opened.
@@ -160,6 +200,73 @@ bool addHbaDevices(QList<Found> &found, bool *accessDenied)
     return openedAny;
 }
 
+// "HP______Ultrium_5-SCSI__" style field of a SCSI hardware ID: '_' pads.
+QString hardwareIdField(const QString &id, int from, int length)
+{
+    return id.mid(from, length).replace(QLatin1Char('_'), QLatin1Char(' ')).trimmed();
+}
+
+// 3. Plug and Play: every attached SCSI sequential device, also those with
+// no driver at all ("Other devices" in Device Manager), which steps 1 and 2
+// miss without Administrator rights. Needs no rights. Devices already found
+// are skipped; the rest are listed with the reason they cannot be used.
+void addUnreachedPnpDevices(QList<Found> &found, bool hbaScanned)
+{
+    HDEVINFO set = SetupDiGetClassDevsW(nullptr, L"SCSI", nullptr, DIGCF_PRESENT | DIGCF_ALLCLASSES);
+    if (set == INVALID_HANDLE_VALUE)
+        return;
+    SP_DEVINFO_DATA devinfo{};
+    devinfo.cbSize = sizeof(devinfo);
+    static const QRegularExpression locationRe(QStringLiteral("Bus Number (\\d+), Target Id (\\d+), LUN (\\d+)"));
+    for (DWORD index = 0; SetupDiEnumDeviceInfo(set, index, &devinfo); ++index) {
+        // first hardware ID: SCSI\Sequential<vendor 8><product 16><revision 4>
+        const QString hardwareId = registryString(set, &devinfo, SPDRP_HARDWAREID);
+        static const QString prefix = QStringLiteral("SCSI\\Sequential");
+        if (!hardwareId.startsWith(prefix, Qt::CaseInsensitive))
+            continue;
+        const QString ids = hardwareId.mid(prefix.size());
+        const auto location = locationRe.match(registryString(set, &devinfo, SPDRP_LOCATION_INFORMATION));
+        Address addr;
+        if (location.hasMatch()) {
+            addr.bus = location.captured(1).toInt();
+            addr.target = location.captured(2).toInt();
+            addr.lun = location.captured(3).toInt();
+        }
+        bool known = false;
+        for (const Found &f : found)
+            known = known || (location.hasMatch() && f.address.bus == addr.bus && f.address.target == addr.target && f.address.lun == addr.lun);
+        if (known)
+            continue;
+
+        // A drive with a driver is the tape class device of step 1 (whose
+        // address may be unknown without rights): only driverless ones here.
+        if (!registryString(set, &devinfo, SPDRP_SERVICE).isEmpty())
+            continue;
+        Found f;
+        f.address = addr;
+        f.info.vendor = hardwareIdField(ids, 0, 8);
+        f.info.product = hardwareIdField(ids, 8, 16);
+        f.info.revision = hardwareIdField(ids, 24, 4);
+        f.info.ltoGeneration = ltoGenerationFromProduct(f.info.product);
+        const QString where = location.hasMatch()
+            ? QStringLiteral("bus %1, target %2, LUN %3").arg(addr.bus).arg(addr.target).arg(addr.lun)
+            : QStringLiteral("unknown address");
+        f.info.scsiAddress = location.hasMatch() ? QStringLiteral("?:%1:%2:%3").arg(addr.bus).arg(addr.target).arg(addr.lun) : QString();
+        f.info.controlPath = QStringLiteral("(no driver, %1)").arg(where);
+        f.info.interfaces << f.info.controlPath;
+        f.info.reachable = false;
+        f.info.needsDriver = true;
+        f.info.pnpInstanceId = instanceId(set, &devinfo);
+        f.info.accessError = hbaScanned
+            ? QStringLiteral("Windows has no driver for this drive and its adapter did not report it.")
+            : QStringLiteral("Windows has no driver for this drive (Device Manager: Other devices). "
+                             "Use \"Restart as Administrator\" to reach it through its SCSI/SAS adapter, "
+                             "or install a tape driver.");
+        found << f;
+    }
+    SetupDiDestroyDeviceInfoList(set);
+}
+
 } // namespace
 
 QList<DriveInfo> enumerateDrives(QStringList *notes)
@@ -167,18 +274,21 @@ QList<DriveInfo> enumerateDrives(QStringList *notes)
     QList<Found> found;
     addTapeClassDevices(found);
     bool hbaDenied = false;
-    addHbaDevices(found, &hbaDenied);
+    const bool hbaScanned = addHbaDevices(found, &hbaDenied) && !hbaDenied;
+    const int reachable = found.size();
+    addUnreachedPnpDevices(found, hbaScanned);
 
     QList<DriveInfo> drives;
-    for (Found &f : found) {
-        identifyDrive(f.info);
-        drives << f.info;
+    for (int i = 0; i < found.size(); ++i) {
+        if (i < reachable)
+            identifyDrive(found[i].info);
+        drives << found[i].info;
     }
     if (notes) {
         *notes << ScsiDevice::platformNote();
         if (hbaDenied)
-            *notes << QStringLiteral("SCSI adapters were not scanned (Administrator rights needed), so drives "
-                                     "without a tape driver are not listed.");
+            *notes << QStringLiteral("SCSI adapters were not scanned (Administrator rights needed): drives "
+                                     "without a tape driver are listed but cannot be used until you restart as Administrator.");
     }
     return drives;
 }

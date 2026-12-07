@@ -81,6 +81,13 @@ void JobRunner::run(const QString &title, const DriveInfo &drive, Work work, Lin
     if (m_active++ == 0)
         emit busyChanged(true);
 
+    if (!drive.reachable) {
+        // nothing to open: say why instead of a misleading "not found"
+        sink(QStringLiteral("  Cannot use this drive: %1").arg(drive.accessError));
+        AppLog::log(QStringLiteral("%1 failed: %2").arg(title, drive.accessError));
+        finished(done, false);
+        return;
+    }
     const QString path = drive.controlPath;
     const auto cancel = m_cancel;
     const auto lock = lockFor(path);

@@ -264,6 +264,19 @@ ScsiResult TapeDrive::writeAttribute(uint8_t partition, uint16_t id, MamFormat f
     return m_device->out(cdb::writeAttribute(partition, static_cast<uint32_t>(list.size())), list, ShortTimeout);
 }
 
+ScsiResult TapeDrive::securityIn(uint8_t protocol, uint16_t specific, int allocation, QByteArray *out)
+{
+    ScsiResult r = m_device->in(cdb::securityProtocolIn(protocol, specific, static_cast<uint32_t>(allocation)), allocation, ShortTimeout);
+    if (out)
+        *out = r.ok() ? r.data : QByteArray();
+    return r;
+}
+
+ScsiResult TapeDrive::securityOut(uint8_t protocol, uint16_t specific, const QByteArray &data)
+{
+    return m_device->out(cdb::securityProtocolOut(protocol, specific, static_cast<uint32_t>(data.size())), data, ShortTimeout);
+}
+
 ScsiResult TapeDrive::locate(uint8_t partition, uint64_t block, bool changePartition)
 {
     return m_device->none(cdb::locate16(partition, block, changePartition), LocateTimeout);

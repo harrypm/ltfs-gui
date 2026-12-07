@@ -4,6 +4,7 @@
 #include "app/Theme.h"
 
 #include "core/LtfsTools.h"
+#include "core/Platform.h"
 
 #include <QButtonGroup>
 #include <QCheckBox>
@@ -11,6 +12,7 @@
 #include <QFormLayout>
 #include <QGroupBox>
 #include <QHBoxLayout>
+#include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
 #include <QRadioButton>
@@ -75,6 +77,45 @@ SettingsTab::SettingsTab(QWidget *parent)
                                          "Never while LTFS has it mounted."));
     pl->addWidget(m_polling);
     layout->addWidget(pollBox);
+
+#ifdef Q_OS_WIN
+    auto *adminBox = new QGroupBox(QStringLiteral("Administrator rights"));
+    auto *adl = new QVBoxLayout(adminBox);
+    auto *startElevated = new QCheckBox(QStringLiteral("Ask for Administrator rights when LTFS Manager starts"));
+    startElevated->setChecked(QSettings().value(QStringLiteral("startElevated"), true).toBool());
+    startElevated->setToolTip(QStringLiteral("Windows lets only Administrators send commands to tape drives and install drivers. "
+                                             "Takes effect at the next start."));
+    adl->addWidget(startElevated);
+    adl->addWidget(makeInfoLabel(platform::isElevated() ? QStringLiteral("This window is running as Administrator.")
+                                                        : QStringLiteral("This window is not running as Administrator.")));
+    connect(startElevated, &QCheckBox::toggled, this, [](bool on) {
+        QSettings().setValue(QStringLiteral("startElevated"), on);
+        AppLog::log(QStringLiteral("Start as Administrator %1").arg(on ? QStringLiteral("on") : QStringLiteral("off")));
+    });
+    layout->addWidget(adminBox);
+#endif
+
+    auto *aboutBox = new QGroupBox(QStringLiteral("About"));
+    auto *al = new QVBoxLayout(aboutBox);
+    auto *about = new QLabel(QStringLiteral(
+        "<b>LTFS Manager %1</b> (Qt %2) &mdash; <a href=\"https://github.com/harrypm/ltfs-gui\">github.com/harrypm/ltfs-gui</a><br>"
+        "BSD 3-Clause licence. The LTFS core is from the Linear Tape File System project "
+        "(<a href=\"https://github.com/LinearTapeFileSystem/ltfs\">github.com/LinearTapeFileSystem/ltfs</a>), Copyright IBM Corp. "
+        "and contributors.<br>"
+        "Qt is used under the LGPL v3; ICU, libxml2 and the other bundled libraries under their own open-source "
+        "licences. LICENSE.txt, NOTICES.txt and the licenses folder next to the program have the full texts.")
+            .arg(QStringLiteral(LTFS_GUI_VERSION), QString::fromLatin1(qVersion())));
+#ifdef Q_OS_WIN
+    about->setText(about->text() + QStringLiteral(
+        "<br><br>Tapes are mounted as drive letters through %1 (<a href=\"%2\">%2</a>), used under its FLOSS licence exception.")
+            .arg(QString::fromLatin1(platform::kWinFspNotice).toHtmlEscaped(), QLatin1String(platform::kWinFspUrl)));
+#endif
+    about->setWordWrap(true);
+    about->setTextFormat(Qt::RichText);
+    about->setOpenExternalLinks(true);
+    about->setTextInteractionFlags(Qt::TextBrowserInteraction);
+    al->addWidget(about);
+    layout->addWidget(aboutBox);
     layout->addStretch();
 
     auto commit = [this] {

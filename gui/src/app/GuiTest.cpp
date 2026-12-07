@@ -211,7 +211,7 @@ int runGuiTest(MainWindow &window, DriveModel &drives, JobRunner &jobs, const Gu
     QTabWidget *tabs = window.tabs();
 
     // --- structure -------------------------------------------------------
-    const QStringList expectedTabs = {QStringLiteral("Tape Drives"), QStringLiteral("Mount/Unmount"), QStringLiteral("Compression"),
+    const QStringList expectedTabs = {QStringLiteral("Tape Drives"), QStringLiteral("Mount/Unmount"), QStringLiteral("Compression"), QStringLiteral("Encryption"),
                                       QStringLiteral("Format & Check"), QStringLiteral("Status"), QStringLiteral("Diagnostics"),
                                       QStringLiteral("MAM"), QStringLiteral("Settings"), QStringLiteral("Log")};
     QStringList actualTabs;
@@ -361,6 +361,7 @@ int runGuiTest(MainWindow &window, DriveModel &drives, JobRunner &jobs, const Gu
     const QList<DriveAction> actions = {
         {QStringLiteral("Tape Drives"), {}, QStringLiteral("Drive Info"), {}},
         {QStringLiteral("Compression"), {}, QStringLiteral("Read Current Setting"), {}},
+        {QStringLiteral("Encryption"), {}, QStringLiteral("Read Status"), {}},
         {QStringLiteral("Diagnostics"), {}, QStringLiteral("Drive Status"), {}},
         {QStringLiteral("Diagnostics"), {}, QStringLiteral("Tape Status"), {}},
         {QStringLiteral("Diagnostics"), {}, QStringLiteral("Position Info"), {}},
@@ -417,7 +418,25 @@ int runGuiTest(MainWindow &window, DriveModel &drives, JobRunner &jobs, const Gu
         return true;
     };
 
-    if (chosen < 0) {
+    // Unreachable, or listed but not openable from here (e.g. not elevated
+    // on Windows): environment, not a GUI fault.
+    if (chosen >= 0 && (!drives.drives()[chosen].reachable
+                        || (!drives.drives()[chosen].identified && !drives.drives()[chosen].accessError.isEmpty()))) {
+        // Listed by the OS but nothing to open (e.g. no Windows driver and not
+        // elevated): the buttons must say why; the functions themselves cannot run.
+        drives.setCurrentIndex(chosen);
+        const DriveInfo d = drives.drives()[chosen];
+        t.say(QStringLiteral("      drive: %1 %2, not reachable: %3").arg(d.displayName(), d.controlPath, d.accessError));
+        QString text;
+        clickAndWait(actions.first(), &text);
+        const QStringList dialogs = t.takeDialogs();
+        t.check(dialogs.isEmpty() && text.contains(d.accessError),
+                QStringLiteral("drive buttons report why the listed drive cannot be used"),
+                (dialogs.join(QStringLiteral(" | ")) + text).trimmed().left(240));
+        for (const DriveAction &a : actions)
+            t.skip(QStringLiteral("%1 > %2%3").arg(a.tab, a.subTab.isEmpty() ? QString() : a.subTab + QStringLiteral(" > "), a.button),
+                   QStringLiteral("drive not usable from here"));
+    } else if (chosen < 0) {
         drives.setCurrentIndex(-1);
         QString text;
         clickAndWait(actions.first(), &text);
@@ -444,7 +463,8 @@ int runGuiTest(MainWindow &window, DriveModel &drives, JobRunner &jobs, const Gu
             }
             const QStringList dialogs = t.takeDialogs();
             const QString elapsed = QStringLiteral("%1 s").arg(timer.elapsed() / 1000.0, 0, 'f', 1);
-            const bool transport = text.contains(QStringLiteral("Cannot open the drive")) || text.contains(QStringLiteral("Command not delivered"))
+            const bool transport = text.contains(QStringLiteral("Cannot open the drive")) || text.contains(QStringLiteral("Cannot use this drive"))
+                                || text.contains(QStringLiteral("Command not delivered"))
                                 || text.contains(QStringLiteral("in use by LTFS"));
             const bool noTape = text.contains(QStringLiteral("No cartridge loaded")) || text.contains(QStringLiteral("not ready"), Qt::CaseInsensitive);
             const QString firstLine = text.section(QLatin1Char('\n'), 2, 2).trimmed();

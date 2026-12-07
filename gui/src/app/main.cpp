@@ -201,16 +201,34 @@ int main(int argc, char *argv[])
                                      QStringLiteral("Load the window and test its functions (read-only drive functions when a drive is present), print PASS/FAIL, exit 1 on failure."));
     QCommandLineOption outOption(QStringLiteral("out"), QStringLiteral("Also write the --self-test / --gui-test report to <file>."), QStringLiteral("file"));
     QCommandLineOption shotsOption(QStringLiteral("screenshots"), QStringLiteral("Save a PNG of every tab (light and dark) to <dir>, then exit."), QStringLiteral("dir"));
-    parser.addOptions({driveOption, tabOption, selfTestOption, guiTestOption, outOption, shotsOption});
+    QCommandLineOption noElevateOption(QStringLiteral("no-elevate"),
+                                       QStringLiteral("Windows: do not ask for Administrator rights at start (drive commands then need \"Restart as Administrator\")."));
+    parser.addOptions({driveOption, tabOption, selfTestOption, guiTestOption, outOption, shotsOption, noElevateOption});
     parser.process(app);
 
     const bool guiTest = parser.isSet(guiTestOption);
+
+#ifdef Q_OS_WIN
+    // Tape drives on Windows only answer to Administrators, so the app asks
+    // for elevation at start (Settings can turn this off). Declining the UAC
+    // prompt keeps this unelevated window. Test and capture runs never ask.
+    if (!guiTest && !parser.isSet(shotsOption) && !parser.isSet(noElevateOption) && !platform::isElevated()
+        && QSettings().value(QStringLiteral("startElevated"), true).toBool()) {
+        QStringList args = QApplication::arguments().mid(1);
+        args << QStringLiteral("--no-elevate"); // never loop if elevation is not granted
+        QString error;
+        if (platform::relaunchElevated(args, &error))
+            return 0;
+        AppLog::log(QStringLiteral("Not started as Administrator: %1").arg(error));
+    }
+#endif
     QTemporaryDir testSettings;
     if (guiTest) {
         // Keep the user's settings (theme, LTFS folder) out of the test.
         QSettings::setDefaultFormat(QSettings::IniFormat);
         QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, testSettings.path());
         QSettings().setValue(QStringLiteral("pollDrive"), false);
+        QSettings().setValue(QStringLiteral("offerDriverSetup"), false); // no modal prompt in the test
     }
 
     theme::apply(theme::load());

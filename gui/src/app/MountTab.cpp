@@ -5,6 +5,7 @@
 #include "app/JobRunner.h"
 
 #include "core/LtfsTools.h"
+#include "core/Platform.h"
 
 #include <QCheckBox>
 #include <QComboBox>
@@ -124,7 +125,12 @@ MountTab::MountTab(const AppContext &ctx, QWidget *parent)
 void MountTab::updateToolsState()
 {
     const LtfsTools tools = locateTools();
-    if (tools.hasLtfs()) {
+#ifdef Q_OS_WIN
+    const bool winFsp = !platform::winFspInstallDir().isEmpty();
+#else
+    const bool winFsp = true;
+#endif
+    if (tools.hasLtfs() && winFsp) {
         m_toolsNote->setText(QString());
         m_toolsNote->hide();
         m_mountButton->setEnabled(true);
@@ -132,8 +138,12 @@ void MountTab::updateToolsState()
         return;
     }
 #ifdef Q_OS_WIN
-    m_toolsNote->setText(QStringLiteral("ltfs.exe was not found. Mounting on Windows needs the Windows build of the LTFS core "
-                                        "(WinFsp based, in development) bundled with this app, or its folder set in Settings."));
+    if (tools.hasLtfs())
+        m_toolsNote->setText(QStringLiteral("WinFsp is not installed. Mounting a tape as a drive letter needs WinFsp: run the "
+                                            "LTFS Manager installer again, or install it from %1.").arg(QLatin1String(platform::kWinFspUrl)));
+    else
+        m_toolsNote->setText(QStringLiteral("ltfs.exe was not found (searched: %1). It is bundled with LTFS Manager in the "
+                                            "ltfs\\bin folder; set a different folder in Settings.").arg(tools.searchedIn));
 #else
     m_toolsNote->setText(QStringLiteral("The ltfs program was not found (searched: %1). Install LTFS or set its folder in Settings.").arg(tools.searchedIn));
 #endif
@@ -225,6 +235,10 @@ void MountTab::mount()
         return;
     }
 #endif
+#ifdef Q_OS_WIN
+    // elevated: make the drive letter global, or Explorer (not elevated) cannot see it
+    o.globalDriveLetter = platform::isElevated();
+#endif
     const QString control = controlPathFor(o.devName);
     m_ctx.jobs->setExternalBusy(control, true);
     m_mountButton->setEnabled(false);
@@ -240,9 +254,24 @@ void MountTab::mount()
     auto timer = new QTimer(this);
     auto clock = std::make_shared<QElapsedTimer>();
     clock->start();
-    process->start(tools.ltfs, mountArguments(o), sink, [this, process, point, control, timer](int exitCode, bool) {
+    auto appeared = std::make_shared<bool>(false);
+    process->start(tools.ltfs, mountArguments(o), sink, [this, process, point, control, timer, appeared](int exitCode, bool crashed) {
+        timer->stop();
         timer->deleteLater();
+        if (!*appeared) {
+            // never mounted: say so instead of leaving only a line in the output
+            const QString text = m_output->toPlainText().right(1500);
+            QString hint;
+            if (text.contains(QLatin1String("(16)")) || text.contains(QLatin1String("busy"), Qt::CaseInsensitive))
+                hint = QStringLiteral("\n\nThe drive is in use by another program or command. Wait for it to finish and try again.");
+            else if (text.contains(QLatin1String("c0000022")))
+                hint = QStringLiteral("\n\nWindows refused the drive letter: LTFS Manager needs Administrator rights for it.");
+            QMessageBox::critical(this, QStringLiteral("Mount failed"),
+                                  QStringLiteral("ltfs did not mount %1 (%2).%3\n\nThe output below the mounted list has the details.")
+                                      .arg(point, crashed ? QStringLiteral("it crashed") : QStringLiteral("exit code %1").arg(exitCode), hint));
+        }
         m_ownedMounts.remove(point);
+        m_ownedDevices.remove(point);
         m_ctx.jobs->setExternalBusy(control, false);
         m_mountButton->setEnabled(true);
         m_output->appendLine(QStringLiteral("ltfs for %1 exited (code %2)").arg(point).arg(exitCode));
@@ -250,8 +279,10 @@ void MountTab::mount()
         process->deleteLater();
     });
     m_ownedMounts.insert(point, process);
-    connect(timer, &QTimer::timeout, this, [this, point, timer, clock] {
+    m_ownedDevices.insert(point, o.devName);
+    connect(timer, &QTimer::timeout, this, [this, point, timer, clock, appeared] {
         if (QFileInfo::exists(point + QStringLiteral("/"))) {
+            *appeared = true;
             timer->stop();
             m_mountButton->setEnabled(true);
             AppLog::log(QStringLiteral("Mounted at %1").arg(point));
@@ -294,8 +325,7 @@ QList<MountTab::Mounted> MountTab::mountedVolumes() const
         list << Mounted{v.mountPoint, v.devName, v.fileSystem};
     for (auto it = m_ownedMounts.cbegin(); it != m_ownedMounts.cend(); ++it) {
         if (QFileInfo::exists(it.key() + QStringLiteral("/")))
-            list << Mounted{it.key(), it.value()->commandLine().section(QStringLiteral("devname="), 1).section(QLatin1Char(' '), 0, 0),
-                            QStringLiteral("WinFsp")};
+            list << Mounted{it.key(), m_ownedDevices.value(it.key()), QStringLiteral("WinFsp")};
     }
     return list;
 }

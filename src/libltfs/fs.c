@@ -60,6 +60,11 @@
 
 #include "libltfs/ltfslogging.h"
 #include "pathname.h"
+
+#ifdef mingw_PLATFORM
+/* pathname.c: used by the Windows case-insensitive name lookup below */
+int _pathname_utf16_to_utf8_icu(const UChar *src, char **dest);
+#endif
 #include "arch/filename_handling.h"
 #include "dcache.h"
 #include "fs.h"

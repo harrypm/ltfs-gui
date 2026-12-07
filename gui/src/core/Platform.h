@@ -17,4 +17,13 @@ QString describeSystem();
 QString windowsErrorText(unsigned long code);
 #endif
 
+// WinFsp's install folder (Windows: from its registry key; it provides the
+// FUSE layer ltfs.exe mounts through). Empty when it is not installed, and
+// on other systems.
+QString winFspInstallDir();
+
+// Credit WinFsp's licence asks for in the user interface and documentation.
+inline constexpr const char *kWinFspNotice = "WinFsp - Windows File System Proxy, Copyright (C) Bill Zissimopoulos";
+inline constexpr const char *kWinFspUrl = "https://github.com/winfsp/winfsp";
+
 } // namespace ltfsgui::platform

@@ -69,6 +69,10 @@ libltfs_la_SOURCES = \
 	arch/arch_info.c \
 	arch/errormap.c
 
+if PLATFORM_WINDOWS
+libltfs_la_SOURCES += arch/win/win_util.c
+endif
+
 libltfs_la_DEPENDENCIES = ../../messages/liblibltfs_dat.a ../../messages/libinternal_error_dat.a ../../messages/libtape_common_dat.a
 libltfs_la_LIBADD =
 libltfs_la_CPPFLAGS = @AM_CPPFLAGS@ @AM_EXTRA_CPPFLAGS@ @AM_EXTRA_CPPFLAGS@ -I ..

@@ -638,7 +638,13 @@ int _config_file_parse_plugin(char *saveptr, struct config_file *config)
 		goto out_free;
 	}
 
+#ifdef mingw_PLATFORM
+	/* relocatable install: relative plugin paths are under the libltfs folder,
+	 * whatever the current directory is */
+	library = ltfs_win_absolute_path(tok);
+#else
 	library = strdup(tok);
+#endif
 	if (! library) {
 		ltfsmsg(LTFS_ERR, 10001E, "_config_file_parse_plugin: plugin path");
 		ret = -LTFS_NO_MEMORY;

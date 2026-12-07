@@ -59,7 +59,9 @@
 extern "C" {
 #endif
 
-#ifdef mingw_PLATFORM
+/* MinGW-w64 has winpthreads: it uses the POSIX code below. The private
+ * arch/win thread layer was only for MinGW toolchains without pthreads. */
+#if defined(mingw_PLATFORM) && !defined(__MINGW64_VERSION_MAJOR)
 static inline void backtrace_info(void)
 {
 	return;

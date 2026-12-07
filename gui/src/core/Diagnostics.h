@@ -1,5 +1,7 @@
 #pragma once
 
+#include "core/Encryption.h"
+
 #include "core/TapeDrive.h"
 
 #include <functional>
@@ -27,6 +29,13 @@ void logPages(TapeDrive &drive, const Reporter &out);
 void errorStatistics(TapeDrive &drive, const Reporter &out);
 void firmwareInfo(TapeDrive &drive, const Reporter &out);
 void cleaningStatus(TapeDrive &drive, const Reporter &out);
+
+// Hardware encryption: what the drive can do, the current modes, and the
+// block at the tape position. caps receives the algorithms (may be null).
+bool encryptionStatus(TapeDrive &drive, const Reporter &out, enc::Capabilities *caps = nullptr);
+// Sends the settings (the key is never printed, only its fingerprint),
+// then reads the status back to confirm.
+bool applyEncryption(TapeDrive &drive, const enc::Settings &settings, const Reporter &out);
 
 // Advanced tests. Load/unload ejects the cartridge part-way; the seek test
 // only moves the tape. Neither writes.

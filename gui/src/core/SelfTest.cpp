@@ -34,6 +34,10 @@ QString selfTestReport(const QString &toolsDir)
     out << "ltfs: " << (tools.hasLtfs() ? tools.ltfs : QStringLiteral("not found")) << "\n";
     out << "mkltfs: " << (tools.hasMkltfs() ? tools.mkltfs : QStringLiteral("not found")) << "\n";
     out << "ltfsck: " << (tools.hasLtfsck() ? tools.ltfsck : QStringLiteral("not found")) << "\n";
+#ifdef Q_OS_WIN
+    const QString winFsp = platform::winFspInstallDir();
+    out << "WinFsp: " << (winFsp.isEmpty() ? QStringLiteral("not installed (needed to mount)") : winFsp) << "\n";
+#endif
     out.flush();
     return text;
 }

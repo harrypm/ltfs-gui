@@ -625,4 +625,75 @@ QString cartridgeSummary(TapeDrive &drive, bool *loaded)
     return text;
 }
 
+bool encryptionStatus(TapeDrive &drive, const Reporter &out, enc::Capabilities *capsOut)
+{
+    QByteArray data;
+    ScsiResult r = drive.securityIn(enc::kProtocol, enc::kPageCapabilities, 4096, &data);
+    if (!r.ok()) {
+        out(QStringLiteral("  This drive does not answer encryption commands: %1").arg(r.describe()));
+        out(QStringLiteral("  (Hardware encryption needs an LTO-4 or newer drive and cartridge; some drives need it enabled by the vendor.)"));
+        return false;
+    }
+    const enc::Capabilities caps = enc::parseCapabilities(data);
+    if (capsOut)
+        *capsOut = caps;
+    out(QStringLiteral("Capabilities"));
+    for (const QString &l : enc::describe(caps))
+        out(QStringLiteral("  ") + l);
+
+    out(QStringLiteral("Current settings"));
+    r = drive.securityIn(enc::kProtocol, enc::kPageStatus, 4096, &data);
+    if (r.ok()) {
+        for (const QString &l : enc::describe(enc::parseStatus(data)))
+            out(QStringLiteral("  ") + l);
+    } else {
+        out(QStringLiteral("  Not reported: %1").arg(r.describe()));
+    }
+
+    out(QStringLiteral("Block at the tape position"));
+    r = drive.securityIn(enc::kProtocol, enc::kPageNextBlock, 4096, &data);
+    if (r.ok()) {
+        for (const QString &l : enc::describe(enc::parseNextBlockStatus(data)))
+            out(QStringLiteral("  ") + l);
+    } else if (r.sense.valid && r.sense.senseKey == 0x02) {
+        out(QStringLiteral("  No cartridge loaded."));
+    } else {
+        out(QStringLiteral("  Not reported: %1").arg(r.describe()));
+    }
+    return true;
+}
+
+bool applyEncryption(TapeDrive &drive, const enc::Settings &settings, const Reporter &out)
+{
+    QString error;
+    const QByteArray page = enc::buildSetDataEncryption(settings, &error);
+    if (page.isEmpty()) {
+        out(QStringLiteral("  ") + error);
+        return false;
+    }
+    out(QStringLiteral("  Encryption: %1").arg(enc::encryptionModeName(settings.encryptionMode)));
+    out(QStringLiteral("  Decryption: %1").arg(enc::decryptionModeName(settings.decryptionMode)));
+    if (!settings.key.isEmpty())
+        out(QStringLiteral("  Key fingerprint: %1%2").arg(enc::keyFingerprint(settings.key),
+            settings.dki.isEmpty() ? QString() : QStringLiteral(", identifier %1").arg(enc::dkiToLtfs(settings.dki))));
+    const ScsiResult r = drive.securityOut(enc::kProtocol, enc::kPageSetEncryption, page);
+    if (!r.ok()) {
+        out(QStringLiteral("  The drive refused the settings: %1").arg(r.describe()));
+        if (r.sense.valid && r.sense.senseKey == 0x05)
+            out(QStringLiteral("  (Illegal request: an unsupported mode or algorithm, or the settings are locked by external control.)"));
+        return false;
+    }
+    out(QStringLiteral("  Accepted by the drive."));
+    QByteArray data;
+    if (drive.securityIn(enc::kProtocol, enc::kPageStatus, 4096, &data).ok()) {
+        const enc::Status s = enc::parseStatus(data);
+        const bool match = s.valid && s.encryptionMode == settings.encryptionMode && s.decryptionMode == settings.decryptionMode;
+        out(match ? QStringLiteral("  Read back: the drive reports the new modes.")
+                  : QStringLiteral("  Read back: the drive reports encryption %1, decryption %2.")
+                        .arg(enc::encryptionModeName(s.encryptionMode), enc::decryptionModeName(s.decryptionMode)));
+        return match;
+    }
+    return true;
+}
+
 } // namespace ltfsgui::diag

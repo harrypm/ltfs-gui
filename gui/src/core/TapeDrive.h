@@ -64,6 +64,10 @@ public:
     ScsiResult attributeList(uint8_t partition, QList<uint16_t> *out);
     ScsiResult writeAttribute(uint8_t partition, uint16_t id, MamFormat format, const QByteArray &value);
 
+    // SECURITY PROTOCOL IN / OUT (hardware encryption: protocol 20h, see Encryption.h)
+    ScsiResult securityIn(uint8_t protocol, uint16_t specific, int allocation, QByteArray *out);
+    ScsiResult securityOut(uint8_t protocol, uint16_t specific, const QByteArray &data);
+
     ScsiResult locate(uint8_t partition, uint64_t block, bool changePartition);
     ScsiResult space(uint8_t code, int64_t count);
     ScsiResult writeBlock(const QByteArray &block);

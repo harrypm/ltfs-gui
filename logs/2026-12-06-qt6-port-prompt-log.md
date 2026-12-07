@@ -111,3 +111,49 @@ Choices I made (open to veto):
 - Builds: `MSYSTEM=UCRT64 bash -lc "bash scratchpad/build-ucrt64.sh <dir>"`; tests `ltfs-gui-tests.exe -o file,txt` (stdout is not visible from this shell).
 - Linux: `docker run --rm -v <work dir>:/work debian:trixie bash /work/linux-build.sh` on the home server (installs Qt 6.8, builds, runs tests, self-test, screenshots).
 - Packaging: `packaging/windows/build-windows.sh <build-dir>` (UCRT64) -> dist/*.zip, dist/*-setup.exe.
+
+## Windows LTFS core (branch windows-core)
+
+> ltfs.exe not found in the gui
+> (WinFsp: yes, install it) (core base: merge upstream main) (cli-gui-test: commit, merge to master, push)
+> What is upstream in this context? my repo shoud be core indepdent making use of upstream but more evolved
+> (layout: keep the current fork layout)
+
+- Committed cli-gui-test (ae7ee07, bf9a29e), fast-forwarded master to bf9a29e, pushed master and the branch.
+- WinFsp 2.2 (winfsp-2.2.26323.msi from github.com/winfsp/winfsp, Authenticode valid, Navimatics LLC, SHA-256 36CE01F9...) installed with ADDLOCAL=ALL: headers in inc/fuse, fuse.pc, winfsp-x64.lib; WinFsp.Launcher running.
+- Upstream facts: LinearTapeFileSystem/ltfs `main` is the released line (all releases up to v2.4.9.1-10524, 2026-11-11; IBM's MSVC arch_* portability; CMake build; no Windows tape driver or FUSE layer). `master` (= this fork's core) is the unreleased 2.5 dev line (incremental index, index mount mode, low-level index tool) and is NOT a subset of main. A blanket merge of main gave 62 files / ~190 hunks (141 non-trivial, mostly open->arch_open churn vs incremental-index code). Not done: the fork keeps its master core; upstream fixes get pulled selectively.
+- Port plan: MinGW UCRT64 + small shim layer for missing POSIX headers + a mingw host case in configure.ac; Phase 1 core + mkltfs/ltfsck on the file tape backend, Phase 2 ltfs.exe via WinFsp, Phase 3 Windows SCSI tape backend, Phase 4 packaging.
+
+### Windows core: status 2026-12-06 late evening (uncommitted, branch windows-core)
+
+Built under MSYS2 UCRT64 with `./autogen.sh && ./configure --disable-snmp && make install`, staged as one folder (programs, libltfs-0.dll, plugins/, messages/*.dat, ltfs.conf, UCRT64 DLLs) and run with PATH reduced to System32 to prove it is self-contained.
+
+Verified on a simulated tape (file backend, `-o devname=<folder>`), WinFsp 2.2, drive letter X::
+- mkltfs formats, ltfsck checks ("Volume is consistent"), ltfs.exe mounts in ~0.3 s.
+- Volume shows label = LTFS volume name, file system "LTFS", real size/free space; files owned by the mounting account.
+- Write 64 MiB + text file + nested folders, SHA-256 match on the mounted copy; Ctrl+C unmount writes the index to both partitions; ltfsck consistent; remount, SHA-256 still matches. Probe writes of 100 KiB, 1 MiB and 3 MiB chunks read back byte-exact.
+
+Bugs found and fixed on the way:
+- `ltfs.exe` crashed (0xC0000005) right after mount, only without a debugger. Event log fault offset -> addr2line -> `ltfs_fuse_releasedir`. Cause: `FILEHANDLE_TO_STRUCT` picked 32-bit handles because `__WORDSIZE`/64-bit `long` is false on 64-bit Windows (LLP64): every handle pointer above 4 GB was cut. Fixed with `uintptr_t` casts (upstream main still has the bug).
+- Every second 512 KiB of a 1 MiB write was lost with the unified I/O scheduler. `_unified_insert_new_request` returned `count` instead of the bytes it copied (one block). Linux FUSE never sends writes larger than a block, WinFsp passes 1 MiB writes through. Same fix as upstream release v2.4.9.0 (efc9e3a).
+- statfs and the I/O-scheduler/statfs setup in `ltfs_fuse_mount` were compiled out for the old FUSE4Win port; enabled for WinFsp.
+- Relative plugin paths in ltfs.conf were checked against the current directory (LTFS11277W when run from elsewhere); now resolved against the libltfs folder.
+- `readlink` on a non-symlink crashed (strlen(NULL)); now returns an error.
+- WinFsp options added by ltfs.exe on Windows unless the user gives them: `volname=<LTFS volume name>`, `ExactFileSystemName=LTFS`, `uid=-1`, `gid=-1`.
+- The Windows layer reports unhandled exceptions (code, address, module+offset stack) on stderr.
+
+GUI/CLI: ltfsck/mkltfs exit codes are PROG_* bit flags; 1 = treat as success (ltfsck returns it for a consistent volume). New `interpretToolExit()` used by the Format tab and `ltfs-gui-cli`; unit test `toolExitCodes`. ctest 5/5 pass.
+
+Still to do: Windows SCSI tape backend (real drives), bundling the core under `ltfs/bin` in the Windows packages (+ WinFsp), Linux build check of the configure.ac changes, mkltfs/ltfsck Ctrl+C on Windows (signal handlers are no-ops there).
+
+### Windows packages with the core (uncommitted, branch windows-core)
+
+- `packaging/windows/build-core.sh` (new): copies the core sources to a build folder, autotools build + install, stages `ltfs.exe mkltfs.exe ltfsck.exe ltfsindextool.exe libltfs-0.dll plugins\ messages\ ltfs.conf` + their UCRT64 DLLs, checks `--version` of each from a clean PATH. `packaging/windows/ltfs.conf` (new) is the Windows config (relative plugin paths, file backend default until the SCSI backend exists).
+- `build-windows.sh` now builds the core (or takes `LTFS_WINDOWS_CORE`), copies it to `ltfs\bin`, adds the WinFsp 2.2 MSI to `redist\` (pinned URL + SHA-256), collects licence files of every bundled MSYS2 package (`pacman -Qqo` per DLL) + WinFsp's into `licenses\`.
+- `installer.nsi`: components page; "WinFsp" section installs the bundled MSI (`msiexec /passive`) only when WinFsp is missing; its description carries the WinFsp notice. Uninstall leaves WinFsp (shared).
+- WinFsp's FLOSS exception requires the notice "WinFsp - Windows File System Proxy, Copyright (C) Bill Zissimopoulos" + repo link in the UI and user docs: Settings tab "About" box, README_LTFS_GUI.md, installer.
+- ltfs.exe: message 14124E when WinFsp is missing (checked before the first fuse_* call); LANG set to en_US.UTF-8 by the Windows layer when unset (no 9015W on every run).
+- GUI: Mount tab checks WinFsp (`platform::winFspInstallDir()`), self-test prints WinFsp state.
+- Result: `dist/ltfs-gui-0.1.0-windows-x64-setup.exe` (28 MB) and `-portable.zip` (55 MB). Package self-test from a clean PATH finds ltfs/mkltfs/ltfsck in `ltfs\bin` and WinFsp. Mount cycle with the packaged core (format, 64 MiB write, unmount, ltfsck, remount, SHA-256): pass.
+
+Linux check of the configure.ac changes: blocked. The home server's Docker image is full (50 GB, 100%), and the RockPro64 lacks libfuse/libxml2/libicu dev packages (needs sudo).

@@ -53,6 +53,10 @@ if PLATFORM_MAC
 PLAT_DRV += tape_drivers/osx/iokit
 endif
 
+if PLATFORM_WINDOWS
+PLAT_DRV += tape_drivers/windows/sg
+endif
+
 if PLATFORM_FREEBSD
 PLAT_DRV += tape_drivers/freebsd/cam
 endif
@@ -69,7 +73,10 @@ GEN_DRV = tape_drivers/generic/file
 SUB = iosched libltfs utils
 
 if OSS
+if !PLATFORM_WINDOWS
+# its Windows branch is an unfinished C++ fragment; not needed for Windows
 GEN_DRV += tape_drivers/generic/itdtimg
+endif
 SUB += kmi
 endif
 

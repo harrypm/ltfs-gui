@@ -29,6 +29,11 @@ struct MountOptions {
     QString syncType = QStringLiteral("time@5"); // time@N | close | unmount
     bool ejectOnUnmount = false;
     QString extraOptions;                         // comma separated -o options
+    // Windows: create the drive letter in the global namespace (\\.\X:), so
+    // it is visible to every session. A drive letter made by an elevated
+    // ltfs.exe is otherwise only visible to elevated programs, not Explorer.
+    // Needs Administrator rights.
+    bool globalDriveLetter = false;
 };
 QStringList mountArguments(const MountOptions &options);
 
@@ -55,6 +60,16 @@ struct CheckOptions {
 };
 QStringList checkArguments(const CheckOptions &options);
 
+// What an exit code means. mkltfs, ltfsck and ltfsindextool return the
+// PROG_* bit flags of libltfs/ltfs_error.h, where 1 is "treat as success":
+// ltfsck returns it for a volume it checked as consistent (or repaired),
+// mkltfs for a cartridge it unformatted. ltfs itself returns 0 or 1.
+struct ToolExit {
+    bool success = false;
+    QString meaning; // plain words for the output pane, e.g. "wrong arguments"
+};
+ToolExit interpretToolExit(const QString &program, int exitCode);
+
 struct MountedVolume {
     QString mountPoint;
     QString devName;   // from the "ltfs:<devname>" FUSE fsname
@@ -76,7 +91,7 @@ struct Command {
 };
 QList<Command> unmountCommands(const QString &mountPoint);
 
-// "~/LTFS/<label>" (Linux/macOS) or the first free drive letter (Windows).
+// "~/LTFS/<label>" (Linux/macOS); on Windows T: when free, else the last free letter.
 QString suggestMountPoint(const QString &label);
 QString sanitizeMountName(const QString &name);
 

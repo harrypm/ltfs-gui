@@ -2,6 +2,8 @@
 // Same core as the GUI (direct SCSI pass-through + the bundled LTFS tools).
 
 #include "core/Diagnostics.h"
+#include "core/DriverSetup.h"
+#include "core/Encryption.h"
 #include "core/LtfsTools.h"
 #include "core/Platform.h"
 #include "core/ScsiDevice.h"
@@ -10,6 +12,7 @@
 #include <QCoreApplication>
 #include <QDir>
 #include <QElapsedTimer>
+#include <QFile>
 #include <QFileInfo>
 #include <QMap>
 #include <QProcess>
@@ -57,6 +60,16 @@ Drives
   retension                    Retension pass (most LTO drives refuse it)
   reset --yes                  Device reset (aborts anything running on the drive)
   compression [on|off]         Show hardware compression, or switch it on/off
+  driver                       Windows: driver state of each drive
+  encryption [status]          Hardware encryption: capabilities, settings, block at the tape position
+  encryption set (--key K | --key-file F) [--dki ID] [--write on|off]
+               [--read mixed|decrypt|raw|off] [--scope all|public|local]
+               [--algorithm N] [--clear-on-unload] --yes
+                               Set the key and modes (key: 64 hex digits or LTFS base64)
+  encryption off --yes         Encryption and decryption off; the drive forgets the key
+  encryption new-key [--dki ID]
+                               Print a new random key (hex and LTFS form)
+  driver install --yes         Windows: install the built-in LTO tape driver for a drive with none
 
 Cartridge memory (MAM)
   mam read [ID ...]            All attributes, or the listed IDs (hex, e.g. 0806 0803)
@@ -121,6 +134,10 @@ bool parseArgs(const QStringList &argv, Args *args, QString *error)
         {QStringLiteral("--name"), QStringLiteral("name")}, {QStringLiteral("--block-size"), QStringLiteral("block-size")},
         {QStringLiteral("--sync"), QStringLiteral("sync")}, {QStringLiteral("-o"), QStringLiteral("options")},
         {QStringLiteral("--options"), QStringLiteral("options")}, {QStringLiteral("--tools-dir"), QStringLiteral("tools-dir")},
+        {QStringLiteral("--key"), QStringLiteral("key")}, {QStringLiteral("--key-file"), QStringLiteral("key-file")},
+        {QStringLiteral("--dki"), QStringLiteral("dki")}, {QStringLiteral("--write"), QStringLiteral("write")},
+        {QStringLiteral("--read"), QStringLiteral("read")}, {QStringLiteral("--scope"), QStringLiteral("scope")},
+        {QStringLiteral("--algorithm"), QStringLiteral("algorithm")},
     };
     static const QMap<QString, QString> flagOptions = {
         {QStringLiteral("-y"), QStringLiteral("yes")}, {QStringLiteral("--yes"), QStringLiteral("yes")},
@@ -131,14 +148,16 @@ bool parseArgs(const QStringList &argv, Args *args, QString *error)
         {QStringLiteral("--hex"), QStringLiteral("hex")}, {QStringLiteral("--decimal"), QStringLiteral("decimal")},
         {QStringLiteral("-h"), QStringLiteral("help")}, {QStringLiteral("--help"), QStringLiteral("help")},
         {QStringLiteral("-V"), QStringLiteral("version")}, {QStringLiteral("--version"), QStringLiteral("version")},
+        {QStringLiteral("--clear-on-unload"), QStringLiteral("clear-on-unload")},
     };
     for (int i = 0; i < argv.size(); ++i) {
         QString a = argv[i];
         QString inlineValue;
         bool hasInline = false;
         if (a.startsWith(QLatin1String("--")) && a.contains(QLatin1Char('='))) {
-            inlineValue = a.section(QLatin1Char('='), 1);
-            a = a.section(QLatin1Char('='), 0, 0);
+            // everything after the first '=' (base64 keys end in '=')
+            inlineValue = a.mid(a.indexOf(QLatin1Char('=')) + 1);
+            a = a.left(a.indexOf(QLatin1Char('=')));
             hasInline = true;
         }
         if (valueOptions.contains(a)) {
@@ -186,6 +205,8 @@ private:
     int cmdMam();
     int cmdTest();
     int cmdTools();
+    int cmdDriver();
+    int cmdEncryption();
     int cmdMounts();
     int cmdMount();
     int cmdUnmount();
@@ -247,6 +268,10 @@ bool Cli::refuseIfMounted()
 
 std::unique_ptr<TapeDrive> Cli::openDrive()
 {
+    if (!m_drive.reachable) {
+        warn(QStringLiteral("Cannot use %1: %2").arg(m_drive.shortName(), m_drive.accessError));
+        return nullptr;
+    }
     QString error;
     auto drive = TapeDrive::open(m_drive.controlPath, &error);
     if (!drive)
@@ -504,11 +529,165 @@ int Cli::runTool(const QString &program, const QStringList &arguments)
         return Failed;
     }
     p.waitForFinished(-1);
-    if (p.exitStatus() != QProcess::NormalExit || p.exitCode() != 0) {
-        warn(QStringLiteral("%1 exited with code %2").arg(QFileInfo(program).fileName()).arg(p.exitCode()));
+    const QString name = QFileInfo(program).fileName();
+    if (p.exitStatus() != QProcess::NormalExit) {
+        warn(QStringLiteral("%1 crashed (exit code %2)").arg(name).arg(p.exitCode()));
         return Failed;
     }
+    const ToolExit result = interpretToolExit(program, p.exitCode());
+    if (!result.success) {
+        warn(QStringLiteral("%1 exited with code %2: %3").arg(name).arg(p.exitCode()).arg(result.meaning));
+        return Failed;
+    }
+    if (p.exitCode() != 0)
+        say(QStringLiteral("%1 finished: %2 (exit code %3)").arg(name, result.meaning).arg(p.exitCode()));
     return Ok;
+}
+
+int Cli::cmdDriver()
+{
+    // driver           : driver state of every drive (and whether the built-in
+    //                    LTO driver can be installed for driverless ones)
+    // driver install   : install it for the chosen (or only driverless) drive
+    const bool install = m_args.positional.value(1) == QLatin1String("install");
+    m_drives = enumerateDrives();
+    if (m_drives.isEmpty()) {
+        warn(QStringLiteral("No tape drives found."));
+        return NoDrive;
+    }
+    QList<DriveInfo> targets;
+    const QString spec = m_args.value(QStringLiteral("drive"));
+    for (int i = 0; i < m_drives.size(); ++i) {
+        const DriveInfo &d = m_drives[i];
+        if (!install)
+            say(QStringLiteral("[%1] %2: %3").arg(i).arg(d.displayName(),
+                d.needsDriver ? QStringLiteral("no Windows driver") : QStringLiteral("driver installed (%1)").arg(d.controlPath)));
+        if (!d.pnpInstanceId.isEmpty() && (!spec.isEmpty() ? (spec == QString::number(i) || d.serial == spec || d.controlPath == spec)
+                                                          : d.needsDriver))
+            targets << d;
+    }
+    if (!install) {
+        for (const DriveInfo &d : targets) {
+            const driversetup::Result r = driversetup::checkBuiltInDriver(d.pnpInstanceId);
+            say(QStringLiteral("  %1: %2").arg(d.shortName(), r.message));
+        }
+        if (!spec.isEmpty() && targets.isEmpty())
+            warn(QStringLiteral("No drive matches '%1'.").arg(spec));
+        return Ok;
+    }
+    if (targets.isEmpty()) {
+        warn(spec.isEmpty() ? QStringLiteral("Every drive has a driver; nothing to install.") : QStringLiteral("No drive matches '%1'.").arg(spec));
+        return spec.isEmpty() ? Ok : NoDrive;
+    }
+    if (targets.size() > 1) {
+        warn(QStringLiteral("%1 drives need a driver: choose one with -d.").arg(targets.size()));
+        return Usage;
+    }
+    const DriveInfo d = targets.first();
+    if (!driversetup::canInstallBuiltInDriver(d) && d.needsDriver) {
+        warn(QStringLiteral("%1 is not an LTO drive: install its maker's driver.").arg(d.shortName()));
+        return Failed;
+    }
+    if (!needYes(QStringLiteral("Install the Windows LTO tape driver for %1").arg(d.shortName())))
+        return Usage;
+    const driversetup::Result r = driversetup::installBuiltInDriver(d.pnpInstanceId);
+    (r.ok ? say : warn)(r.message);
+    return r.ok ? Ok : Failed;
+}
+
+int Cli::cmdEncryption()
+{
+    const QString sub = m_args.positional.value(1, QStringLiteral("status")).toLower();
+    if (sub == QLatin1String("status"))
+        return withDrive([](TapeDrive &t, const Reporter &o) { return diag::encryptionStatus(t, o); });
+    if (sub == QLatin1String("new-key")) {
+        const QByteArray key = enc::generateKey();
+        say(QStringLiteral("key=%1").arg(enc::keyToHex(key)));
+        say(QStringLiteral("kmi_dk=%1").arg(enc::keyToLtfs(key)));
+        say(QStringLiteral("fingerprint %1").arg(enc::keyFingerprint(key)));
+        QByteArray dki;
+        QString error;
+        const QString dkiText = m_args.value(QStringLiteral("dki"));
+        if (!dkiText.isEmpty()) {
+            if (!enc::parseDki(dkiText, &dki, &error)) {
+                warn(error);
+                return Usage;
+            }
+            say(QStringLiteral("LTFS mount options: %1").arg(enc::ltfsMountOptions(key, dki)));
+        }
+        return Ok;
+    }
+    enc::Settings s;
+    QString error;
+    if (sub == QLatin1String("off")) {
+        s.encryptionMode = enc::EncryptOff;
+        s.decryptionMode = enc::DecryptOff;
+        if (!needYes(QStringLiteral("Turn off encryption")))
+            return Usage;
+    } else if (sub == QLatin1String("set")) {
+        const QString write = m_args.value(QStringLiteral("write"), QStringLiteral("on")).toLower();
+        const QString read = m_args.value(QStringLiteral("read"), QStringLiteral("mixed")).toLower();
+        const QString scope = m_args.value(QStringLiteral("scope"), QStringLiteral("all")).toLower();
+        static const QMap<QString, uint8_t> readModes = {{QStringLiteral("mixed"), enc::DecryptMixed}, {QStringLiteral("decrypt"), enc::DecryptOn},
+                                                         {QStringLiteral("raw"), enc::DecryptRaw}, {QStringLiteral("off"), enc::DecryptOff}};
+        static const QMap<QString, uint8_t> scopes = {{QStringLiteral("all"), enc::ScopeAllNexus}, {QStringLiteral("public"), enc::ScopePublic},
+                                                      {QStringLiteral("local"), enc::ScopeLocal}};
+        if ((write != QLatin1String("on") && write != QLatin1String("off")) || !readModes.contains(read) || !scopes.contains(scope)) {
+            warn(QStringLiteral("encryption set: --write on|off, --read mixed|decrypt|raw|off, --scope all|public|local"));
+            return Usage;
+        }
+        s.encryptionMode = write == QLatin1String("on") ? enc::EncryptOn : enc::EncryptOff;
+        s.decryptionMode = readModes.value(read);
+        s.scope = scopes.value(scope);
+        s.clearOnDemount = m_args.flag(QStringLiteral("clear-on-unload"));
+        bool numberOk = true;
+        s.algorithmIndex = static_cast<uint8_t>(m_args.value(QStringLiteral("algorithm"), QStringLiteral("1")).toUInt(&numberOk));
+        if (!numberOk) {
+            warn(QStringLiteral("--algorithm takes the index Read Status lists (usually 1)."));
+            return Usage;
+        }
+        QString keyText = m_args.value(QStringLiteral("key"));
+        const QString keyFile = m_args.value(QStringLiteral("key-file"));
+        if (!keyFile.isEmpty()) {
+            QFile f(keyFile);
+            if (!f.open(QIODevice::ReadOnly | QIODevice::Text)) {
+                warn(QStringLiteral("Cannot read %1: %2").arg(keyFile, f.errorString()));
+                return Failed;
+            }
+            for (const QString &line : QString::fromUtf8(f.readAll()).split(QLatin1Char('\n'))) {
+                const QString t = line.trimmed();
+                if (t.isEmpty() || t.startsWith(QLatin1Char('#')))
+                    continue;
+                if (t.startsWith(QLatin1String("dki="), Qt::CaseInsensitive)) {
+                    if (m_args.value(QStringLiteral("dki")).isEmpty())
+                        m_args.values[QStringLiteral("dki")] = t.mid(4);
+                } else if (keyText.isEmpty()) {
+                    keyText = t.startsWith(QLatin1String("key="), Qt::CaseInsensitive) ? t.mid(4)
+                            : t.startsWith(QLatin1String("kmi_dk="), Qt::CaseInsensitive) ? t.mid(7) : t;
+                }
+            }
+        }
+        const bool needsKey = s.encryptionMode == enc::EncryptOn || s.decryptionMode == enc::DecryptOn || s.decryptionMode == enc::DecryptMixed;
+        if (needsKey && !enc::parseKey(keyText, &s.key, &error)) {
+            warn(keyText.isEmpty() ? QStringLiteral("These modes need a key: --key or --key-file.") : error);
+            return Usage;
+        }
+        const QString dkiText = m_args.value(QStringLiteral("dki"));
+        if (!dkiText.isEmpty() && !enc::parseDki(dkiText, &s.dki, &error)) {
+            warn(error);
+            return Usage;
+        }
+        if (!needYes(QStringLiteral("Set encryption (key %1)").arg(enc::keyFingerprint(s.key))))
+            return Usage;
+    } else {
+        warn(QStringLiteral("encryption needs: status, set, off or new-key"));
+        return Usage;
+    }
+    if (buildSetDataEncryption(s, &error).isEmpty()) {
+        warn(error);
+        return Usage;
+    }
+    return withDrive([s](TapeDrive &t, const Reporter &o) { return diag::applyEncryption(t, s, o); });
 }
 
 int Cli::cmdTools()
@@ -563,6 +742,8 @@ int Cli::cmdMount()
     o.ejectOnUnmount = m_args.flag(QStringLiteral("eject"));
     o.extraOptions = m_args.value(QStringLiteral("options"));
 #ifdef Q_OS_WIN
+    // elevated: a global drive letter, or Explorer (not elevated) cannot see it
+    o.globalDriveLetter = platform::isElevated();
     say(QStringLiteral("ltfs.exe runs in this console while the volume is mounted; press Ctrl+C to unmount (LTFS writes its index first)."));
 #else
     if (!QDir().mkpath(point)) {
@@ -784,6 +965,8 @@ int Cli::run()
     if (cmd == QLatin1String("mam")) return cmdMam();
     if (cmd == QLatin1String("test")) return cmdTest();
     if (cmd == QLatin1String("tools")) return cmdTools();
+    if (cmd == QLatin1String("driver")) return cmdDriver();
+    if (cmd == QLatin1String("encryption")) return cmdEncryption();
     if (cmd == QLatin1String("mounts")) return cmdMounts();
     if (cmd == QLatin1String("mount")) return cmdMount();
     if (cmd == QLatin1String("unmount")) return cmdUnmount();

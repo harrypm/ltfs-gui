@@ -51,4 +51,5 @@ private:
     OutputPane *m_output = nullptr;
     ToolProcess *m_tool = nullptr;
     QMap<QString, ToolProcess *> m_ownedMounts; // Windows: mount point -> running ltfs.exe
+    QMap<QString, QString> m_ownedDevices;      // Windows: mount point -> LTFS device name
 };

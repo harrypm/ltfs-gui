@@ -4,7 +4,9 @@
 #include "app/CompressionTab.h"
 #include "app/DiagnosticsTab.h"
 #include "app/DriveModel.h"
+#include "app/DriverPrompt.h"
 #include "app/DrivesTab.h"
+#include "app/EncryptionTab.h"
 #include "app/FormatTab.h"
 #include "app/JobRunner.h"
 #include "app/LogTab.h"
@@ -14,6 +16,7 @@
 #include "app/StatusTab.h"
 #include "app/Theme.h"
 
+#include "core/DriverSetup.h"
 #include "core/Platform.h"
 #include "core/ScsiDevice.h"
 
@@ -76,6 +79,7 @@ MainWindow::MainWindow(DriveModel *drives, JobRunner *jobs, QWidget *parent)
     m_tabs->addTab(scrollable(new DrivesTab(m_ctx)), QStringLiteral("Tape Drives"));
     m_tabs->addTab(scrollable(mount), QStringLiteral("Mount/Unmount"));
     m_tabs->addTab(scrollable(new CompressionTab(m_ctx)), QStringLiteral("Compression"));
+    m_tabs->addTab(scrollable(new EncryptionTab(m_ctx)), QStringLiteral("Encryption"));
     m_tabs->addTab(scrollable(format), QStringLiteral("Format && Check"));
     m_tabs->addTab(scrollable(new StatusTab(m_ctx)), QStringLiteral("Status"));
     m_tabs->addTab(scrollable(new DiagnosticsTab(m_ctx)), QStringLiteral("Diagnostics"));
@@ -92,6 +96,8 @@ MainWindow::MainWindow(DriveModel *drives, JobRunner *jobs, QWidget *parent)
 
     connect(refresh, &QPushButton::clicked, drives, &DriveModel::refresh);
     connect(drives, &DriveModel::drivesChanged, this, &MainWindow::rebuildDriveCombo);
+    // after the window has shown the new list: offer drivers for drives without one
+    connect(drives, &DriveModel::drivesChanged, this, [this] { QTimer::singleShot(0, this, &MainWindow::offerMissingDrivers); });
     connect(drives, &DriveModel::currentChanged, this, [this](int index) {
         // -1 (no drive) keeps the combo's placeholder text visible
         if (index >= 0 && m_driveCombo->currentIndex() != index)
@@ -142,6 +148,19 @@ void MainWindow::rebuildDriveCombo()
         m_driveCombo->addItem(m_ctx.drives->refreshing() ? QStringLiteral("Scanning...") : QStringLiteral("No tape drives found"));
     m_driveCombo->setEnabled(!m_ctx.drives->drives().isEmpty());
     m_driveCombo->setCurrentIndex(qMax(0, m_ctx.drives->currentIndex()));
+}
+
+void MainWindow::offerMissingDrivers()
+{
+    if (!QSettings().value(QStringLiteral("offerDriverSetup"), true).toBool() || !isVisible())
+        return;
+    for (const DriveInfo &d : m_ctx.drives->drives()) {
+        if (!driversetup::canInstallBuiltInDriver(d) || m_driverOffered.contains(d.pnpInstanceId))
+            continue;
+        m_driverOffered.insert(d.pnpInstanceId);
+        offerDriverSetup(this, m_ctx.drives, d, true);
+        return; // one at a time; a refresh after an install brings the next
+    }
 }
 
 void MainWindow::setCartridgeText(const QString &text, bool loaded)

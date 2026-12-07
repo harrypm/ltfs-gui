@@ -30,6 +30,8 @@ set(CORE_SOURCES
   src/core/Mam.cpp
   src/core/TapeDrive.cpp
   src/core/Diagnostics.cpp
+  src/core/DriverSetup.cpp
+  src/core/Encryption.cpp
   src/core/LtfsTools.cpp
   src/core/DriveInfo.cpp
   src/core/Platform.cpp
@@ -51,7 +53,7 @@ target_link_libraries(ltfsgui_core PUBLIC Qt6::Core)
 target_compile_definitions(ltfsgui_core PUBLIC LTFS_GUI_VERSION="${LTFS_GUI_VERSION}")
 if(WIN32)
   target_compile_definitions(ltfsgui_core PUBLIC WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE)
-  target_link_libraries(ltfsgui_core PUBLIC setupapi shell32 advapi32)
+  target_link_libraries(ltfsgui_core PUBLIC setupapi newdev shell32 advapi32)
 endif()
 if(NOT MSVC)
   target_compile_options(ltfsgui_core PRIVATE -Wall -Wextra)
@@ -67,7 +69,9 @@ set(APP_SOURCES
   src/app/Theme.cpp
   src/app/MainWindow.cpp
   src/app/Widgets.cpp
+  src/app/DriverPrompt.cpp
   src/app/DrivesTab.cpp
+  src/app/EncryptionTab.cpp
   src/app/MountTab.cpp
   src/app/CompressionTab.cpp
   src/app/FormatTab.cpp

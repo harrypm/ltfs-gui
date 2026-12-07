@@ -71,17 +71,44 @@
 #include "libltfs/arch/win/win_util.h"
 #endif
 
-#if (__WORDSIZE == 64 || ULONG_MAX == 0xffffffffffffffffUL)
-#define FILEHANDLE_TO_STRUCT(fh) ((struct ltfs_file_handle *)(uint64_t)(fh))
-#define STRUCT_TO_FILEHANDLE(de) ((uint64_t)(de))
-#else
-#define FILEHANDLE_TO_STRUCT(fh) ((struct ltfs_file_handle *)(uint32_t)(fh))
-#define STRUCT_TO_FILEHANDLE(de) ((uint64_t)(uint32_t)(de))
-#endif
+/* Through uintptr_t, the pointer's own width. The old test for 64-bit
+ * (__WORDSIZE or a 64-bit long) is false on 64-bit Windows, where long is
+ * 32 bits, and cut every handle to its low 32 bits. */
+#define FILEHANDLE_TO_STRUCT(fh) ((struct ltfs_file_handle *)(uintptr_t)(fh))
+#define STRUCT_TO_FILEHANDLE(de) ((uint64_t)(uintptr_t)(de))
 
-#ifdef mingw_PLATFORM
+#if defined(mingw_PLATFORM) && !defined(FSP_FUSE_API)
+/* the old FUSE4Win layer had no per-request context */
 static struct fuse_context *context;
 #define fuse_get_context() context
+#endif
+
+#if defined(mingw_PLATFORM) && defined(FSP_FUSE_API)
+/*
+ * WinFsp's native FUSE API (FUSE 2.8) names its structures and types fuse_*,
+ * with the same fields as POSIX. Only this file implements FUSE callbacks and
+ * it makes no stat()/statvfs() calls of its own, so map the names here.
+ */
+#define stat    fuse_stat
+#define statvfs fuse_statvfs
+#define mode_t  fuse_mode_t
+#define off_t   fuse_off_t
+
+static inline struct fuse_timespec ltfs_to_fuse_timespec(const struct ltfs_timespec *t)
+{
+	struct fuse_timespec r;
+	r.tv_sec = t->tv_sec;
+	r.tv_nsec = t->tv_nsec;
+	return r;
+}
+
+static inline struct ltfs_timespec ltfs_from_fuse_timespec(const struct fuse_timespec *t)
+{
+	struct ltfs_timespec r;
+	r.tv_sec = t->tv_sec;
+	r.tv_nsec = (long)t->tv_nsec;
+	return r;
+}
 #endif
 
 #define FUSE_REQ_ENTER(r)   REQ_NUMBER(REQ_STAT_ENTER, REQ_FUSE, r)
@@ -252,6 +279,11 @@ static void _ltfs_fuse_attr_to_stat(struct stat *stbuf, struct dentry_attr *attr
 	#ifdef _DARWIN_USE_64_BIT_INODE
 	stbuf->st_birthtimespec = timespec_from_ltfs_timespec(&attr->create_time);
 	#endif
+#elif defined(mingw_PLATFORM) && defined(FSP_FUSE_API)
+	stbuf->st_atim = ltfs_to_fuse_timespec(&attr->access_time);
+	stbuf->st_mtim = ltfs_to_fuse_timespec(&attr->modify_time);
+	stbuf->st_ctim = ltfs_to_fuse_timespec(&attr->change_time);
+	stbuf->st_birthtim = ltfs_to_fuse_timespec(&attr->create_time);
 #else
 	stbuf->st_atim = timespec_from_ltfs_timespec(&attr->access_time);
 	stbuf->st_mtim = timespec_from_ltfs_timespec(&attr->modify_time);
@@ -312,7 +344,8 @@ int ltfs_fuse_access(const char *path, int mode)
 
 int ltfs_fuse_statfs(const char *path, struct statvfs *buf)
 {
-#ifndef mingw_PLATFORM
+	/* WinFsp reports these as the volume's size and free space */
+#if !defined(mingw_PLATFORM) || defined(FSP_FUSE_API)
 	int ret;
 	struct ltfs_fuse_data *priv = fuse_get_context()->private_data;
 	struct statvfs *stats = &priv->fs_stats;
@@ -351,7 +384,7 @@ int ltfs_fuse_statfs(const char *path, struct statvfs *buf)
 
 	ltfs_request_trace(FUSE_REQ_EXIT(REQ_STATFS), 0, 0);
 
-#endif /* mingw_PLATFORM */
+#endif /* !mingw_PLATFORM || FSP_FUSE_API */
 
 	return 0;
 }
@@ -596,7 +629,11 @@ int ltfs_fuse_flush(const char *path, struct fuse_file_info *fi)
 	return errormap_fuse_error(ret);
 }
 
+#if defined(mingw_PLATFORM) && defined(FSP_FUSE_API)
+int ltfs_fuse_utimens(const char *path, const struct fuse_timespec ts[2])
+#else
 int ltfs_fuse_utimens(const char *path, const struct timespec ts[2])
+#endif
 {
 	struct ltfs_fuse_data *priv = fuse_get_context()->private_data;
 	struct ltfs_timespec tsTmp[2];
@@ -605,8 +642,13 @@ int ltfs_fuse_utimens(const char *path, const struct timespec ts[2])
 
 	ltfs_request_trace(FUSE_REQ_ENTER(REQ_UTIMENS), 0, 0);
 
+#if defined(mingw_PLATFORM) && defined(FSP_FUSE_API)
+	tsTmp[0] = ltfs_from_fuse_timespec(&ts[0]);
+	tsTmp[1] = ltfs_from_fuse_timespec(&ts[1]);
+#else
 	tsTmp[0] = ltfs_timespec_from_timespec(&ts[0]);
 	tsTmp[1] = ltfs_timespec_from_timespec(&ts[1]);
+#endif
 
 	ltfsmsg(LTFS_DEBUG, 14038D, path);
 	ret = ltfs_fsops_utimens_path(path, tsTmp, &id, priv->data);
@@ -1084,7 +1126,7 @@ void * ltfs_fuse_mount(struct fuse_conn_info *conn)
 		ltfs_device_reopen(priv->devname, priv->data);
 	}
 
-#ifndef mingw_PLATFORM
+#if !defined(mingw_PLATFORM) || defined(FSP_FUSE_API)
 	/*
 	 * Open the I/O scheduler, if one has been specified by the user.
 	 * Please note that when we run in library mode the I/O scheduler
@@ -1133,7 +1175,7 @@ void * ltfs_fuse_mount(struct fuse_conn_info *conn)
 	stats->f_namemax = LTFS_FILENAME_MAX;
 
 	ltfsmsg(LTFS_INFO, 14029I);
-#endif /* mingw_PLATFORM */
+#endif /* !mingw_PLATFORM || FSP_FUSE_API */
 
 	/* Kick timer thread for sync by time */
 	if (priv->sync_type == LTFS_SYNC_TIME)

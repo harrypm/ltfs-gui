@@ -74,8 +74,12 @@ volatile char *copyright = LTFS_COPYRIGHT_0"\n"LTFS_COPYRIGHT_1"\n"LTFS_COPYRIGH
 
 /* Defined in src/ltfs.c */
 extern struct fuse_operations ltfs_ops;
-/* Defined in messages/ */
+/* Defined in messages/ (Windows: loaded from messages/bin_ltfs.dat) */
+#ifdef mingw_PLATFORM
+char *bin_ltfs_dat;
+#else
 extern char bin_ltfs_dat[];
+#endif
 
 /**
  * Command line parsing
@@ -610,6 +614,15 @@ int main(int argc, char **argv)
 		return 1;
 	}
 
+#ifdef mingw_PLATFORM
+	/* Option parsing and mounting both go through WinFsp's FUSE layer:
+	 * without WinFsp every fuse_* call below would fault. */
+	if (! ltfs_win_load_winfsp()) {
+		ltfsmsg(LTFS_ERR, 14124E, "https://github.com/winfsp/winfsp");
+		return 1;
+	}
+#endif
+
 	/* Parse command line options to pick up the configuration file */
 	priv->first_parsing_pass = true;
 	ret = fuse_opt_parse(&args, priv, ltfs_options_pass1, ltfs_parse_options);
@@ -926,6 +939,74 @@ int main(int argc, char **argv)
 
 	return ret;
 }
+
+#ifdef mingw_PLATFORM
+/* True when the command line already carries this WinFsp option ("name="). */
+static bool _win_option_given(const struct fuse_args *args, const char *name)
+{
+	for (int i = 0; i < args->argc; i++)
+		if (strstr(args->argv[i], name))
+			return true;
+	return false;
+}
+
+/*
+ * WinFsp options for the drive letter: the tape's volume name as the
+ * Windows volume label, "LTFS" as the file system name, and the mounting
+ * account as the files' owner. Options the user gave are left alone.
+ */
+static int _win_add_volume_options(struct fuse_args *args, const char *volume_name)
+{
+	char label[160] = "LTFS";
+	char *opt = NULL;
+	int ret;
+
+	if (volume_name && *volume_name) {
+		/* Windows labels hold 32 characters; a comma would end the -o value.
+		 * Copy whole UTF-8 characters only. */
+		size_t in = 0, out = 0;
+		for (int chars = 0; volume_name[in] && chars < 32; chars++) {
+			unsigned char c = (unsigned char)volume_name[in];
+			size_t len = c < 0x80 ? 1 : c >= 0xF0 ? 4 : c >= 0xE0 ? 3 : 2;
+			if (out + len >= sizeof(label))
+				break;
+			for (size_t k = 0; k < len && volume_name[in]; k++)
+				label[out++] = volume_name[in++];
+			if (c == ',')
+				label[out - 1] = ' ';
+		}
+		label[out] = '\0';
+		if (!label[0])
+			strcpy(label, "LTFS");
+	}
+
+	if (!_win_option_given(args, "volname=")) {
+		if (asprintf(&opt, "-ovolname=%s", label) < 0)
+			return -ENOMEM;
+		ret = fuse_opt_add_arg(args, opt);
+		free(opt);
+		if (ret < 0)
+			return ret;
+	}
+	if (!_win_option_given(args, "FileSystemName=")) {
+		ret = fuse_opt_add_arg(args, "-oExactFileSystemName=LTFS");
+		if (ret < 0)
+			return ret;
+	}
+	/* owner and group: the account that mounted the tape (WinFsp's -1) */
+	if (!_win_option_given(args, "uid=")) {
+		ret = fuse_opt_add_arg(args, "-ouid=-1");
+		if (ret < 0)
+			return ret;
+	}
+	if (!_win_option_given(args, "gid=")) {
+		ret = fuse_opt_add_arg(args, "-ogid=-1");
+		if (ret < 0)
+			return ret;
+	}
+	return 0;
+}
+#endif /* mingw_PLATFORM */
 
 int single_drive_main(struct fuse_args *args, struct ltfs_fuse_data *priv)
 {
@@ -1310,6 +1391,14 @@ int single_drive_main(struct fuse_args *args, struct ltfs_fuse_data *priv)
 			return 1;
 		}
 	}
+#elif defined(mingw_PLATFORM)
+	ret = _win_add_volume_options(args, priv->data->index->volume_name.name);
+	if (ret < 0) {
+		/* Could not set FUSE option */
+		ltfsmsg(LTFS_ERR, 14001E, "volname", ret);
+		ltfs_volume_free(&priv->data);
+		return 1;
+	}
 #endif
 
 	/* Get and store mount point */
@@ -1335,6 +1424,8 @@ int single_drive_main(struct fuse_args *args, struct ltfs_fuse_data *priv)
 	ltfsmsg(LTFS_INFO, 14112I);
 	ltfsmsg(LTFS_INFO, 14113I);
 	ret = fuse_main(args->argc, args->argv, &ltfs_ops, priv);
+	/* kept for the exit code: a mount that never happened is a failure */
+	const int fuse_ret = ret;
 	if (ret != 0) {
 		ltfsmsg(LTFS_WARN, 14123W, ret);
 	}
@@ -1359,5 +1450,5 @@ int single_drive_main(struct fuse_args *args, struct ltfs_fuse_data *priv)
 	ltfs_volume_free(&priv->data);
 	ltfs_unset_signal_handlers();
 
-	return ret;
+	return fuse_ret ? 1 : ret;
 }

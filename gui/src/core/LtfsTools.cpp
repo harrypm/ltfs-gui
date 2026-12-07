@@ -64,7 +64,11 @@ LtfsTools LtfsTools::locate(const QString &overrideDir)
 
 QStringList mountArguments(const MountOptions &o)
 {
-    QStringList args{QStringLiteral("-o"), QStringLiteral("devname=%1").arg(o.devName)};
+    // FUSE's -o parser treats '\' as an escape and ',' as a separator:
+    // \\.\Tape0 must be passed as \\\\.\\Tape0.
+    QString dev = o.devName;
+    dev.replace(QLatin1Char('\\'), QStringLiteral("\\\\")).replace(QLatin1Char(','), QStringLiteral("\\,"));
+    QStringList args{QStringLiteral("-o"), QStringLiteral("devname=%1").arg(dev)};
     if (!o.syncType.isEmpty())
         args << QStringLiteral("-o") << QStringLiteral("sync_type=%1").arg(o.syncType);
     if (o.readOnly)
@@ -73,7 +77,11 @@ QStringList mountArguments(const MountOptions &o)
         args << QStringLiteral("-o") << QStringLiteral("eject");
     for (const QString &opt : o.extraOptions.split(QLatin1Char(','), Qt::SkipEmptyParts))
         args << QStringLiteral("-o") << opt.trimmed();
-    args << o.mountPoint;
+    static const QRegularExpression driveLetter(QStringLiteral("^[A-Za-z]:$"));
+    if (o.globalDriveLetter && driveLetter.match(o.mountPoint).hasMatch())
+        args << QStringLiteral("\\\\.\\") + o.mountPoint.toUpper(); // \\.\T: (not an -o value: no escaping)
+    else
+        args << o.mountPoint;
     return args;
 }
 
@@ -123,6 +131,44 @@ QStringList checkArguments(const CheckOptions &o)
     }
     args << o.devName;
     return args;
+}
+
+ToolExit interpretToolExit(const QString &program, int exitCode)
+{
+    ToolExit r;
+    const QString name = QFileInfo(program).completeBaseName().toLower();
+    if (exitCode == 0) {
+        r.success = true;
+        r.meaning = QStringLiteral("no errors");
+        return r;
+    }
+    // ltfs and anything else outside the PROG_* convention: 0 or failure
+    if ((name != QLatin1String("mkltfs") && name != QLatin1String("ltfsck") && name != QLatin1String("ltfsindextool"))
+        || exitCode < 0 || exitCode > 0xFF) {
+        r.meaning = QStringLiteral("exit code %1").arg(exitCode);
+        return r;
+    }
+    QStringList parts;
+    if (exitCode & 0x01)
+        parts << (name == QLatin1String("mkltfs") ? QStringLiteral("cartridge unformatted")
+                                                  : QStringLiteral("volume checked: consistent, any repairs made"));
+    if (exitCode & 0x02)
+        parts << QStringLiteral("reboot required");
+    if (exitCode & 0x04)
+        parts << QStringLiteral("could not be repaired (the cartridge was modified)");
+    if (exitCode & 0x08)
+        parts << QStringLiteral("device error while working (the cartridge may have been modified)");
+    if (exitCode & 0x10)
+        parts << QStringLiteral("wrong arguments");
+    if (exitCode & 0x20)
+        parts << QStringLiteral("cancelled");
+    if (exitCode & 0x40)
+        parts << QStringLiteral("library error");
+    if (exitCode & 0x80)
+        parts << QStringLiteral("unknown status 0x80");
+    r.success = exitCode == 0x01;
+    r.meaning = parts.join(QStringLiteral("; "));
+    return r;
 }
 
 QList<MountedVolume> listLtfsMounts()
@@ -198,7 +244,10 @@ QString suggestMountPoint(const QString &label)
 {
 #ifdef Q_OS_WIN
     Q_UNUSED(label);
-    // Last free letter from Z: down, away from removable drives.
+    // T: (for Tape) when free, else the last free letter from Z: down,
+    // away from removable drives.
+    if (!QFileInfo::exists(QStringLiteral("T:/")))
+        return QStringLiteral("T:");
     for (char letter = 'Z'; letter >= 'D'; --letter) {
         const QString root = QStringLiteral("%1:/").arg(QLatin1Char(letter));
         if (!QFileInfo::exists(root))

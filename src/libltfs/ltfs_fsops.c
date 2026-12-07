@@ -1979,7 +1979,16 @@ int ltfs_fsops_readlink_path(const char* path, char* buf, size_t size, ltfs_file
 	id->uid = d->uid;
 	id->ino = d->ino;
 
+	/* Not a symbolic link: EINVAL, as readlink(2). Linux FUSE only asks for
+	 * symlinks, but WinFsp probes every entry, so this must not touch the
+	 * (NULL) target. Close the dentry on every early return. */
+	if ( ! d->isslink || ! d->target.name ) {
+		ltfs_fsops_close(d, false, false, use_iosche, vol);
+		return -LTFS_BAD_ARG;
+	}
+
 	if ( size < strlen(d->target.name) + 1 ) {
+		ltfs_fsops_close(d, false, false, use_iosche, vol);
 		return -LTFS_SMALL_BUFFER;
 	}
 	strncpy(buf, d->target.name, size);

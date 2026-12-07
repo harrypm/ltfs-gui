@@ -1316,7 +1316,13 @@ int sg_open(const char *devname, void **handle)
 		return -EDEV_NO_MEMORY;
 	}
 
+#ifdef mingw_PLATFORM
+	/* Windows device names (\\.\Tape0, scsi:P:B:T:L) do not stat */
+	(void)stat_buf;
+	ret = sgwin_is_device_name(devname) ? 0 : -1;
+#else
 	ret = stat(devname, &stat_buf);
+#endif
 	if (!ret) {
 		priv->devname = strdup(devname);
 		if (!priv->devname) {
@@ -4289,6 +4295,14 @@ int sg_get_parameters(void *device, struct tc_drive_param *params)
 		params->max_blksize = MIN(_cdb_read_block_limits(device), SG_MAX_BLOCK_SIZE - 4);
 	else
 		params->max_blksize = MIN(_cdb_read_block_limits(device), SG_MAX_BLOCK_SIZE);
+#ifdef mingw_PLATFORM
+	/* a block is one pass-through transfer: keep it within the adapter's limit */
+	{
+		const int adapter = sgwin_max_transfer(priv->dev.fd);
+		if (adapter > 0)
+			params->max_blksize = MIN(params->max_blksize, (unsigned int)(global_data.crc_checking ? adapter - 4 : adapter));
+	}
+#endif
 
 	ret = 0;
 
@@ -4387,6 +4401,47 @@ static const char *_generate_product_name(const char *product_id)
 	return product_name;
 }
 
+#ifdef mingw_PLATFORM
+/* Windows: tape class devices (\\.\TapeN) and drives without a driver,
+ * reached through their adapter (scsi:P:B:T:L). See sg_win.c. */
+int sg_get_device_list(struct tc_drive_info *buf, int count)
+{
+	char names[64][64];
+	const int n = sgwin_device_names(names, 64);
+	int found = 0;
+	struct sg_tape dev;
+	scsi_device_identifier identifier;
+	struct sg_scsi_id scsi_id;
+
+	dev.is_data_key_set = false;
+	for (int i = 0; i < n; i++) {
+		dev.fd = open(names[i], O_RDONLY | O_NONBLOCK);
+		if (dev.fd < 0)
+			continue;
+		if (sg_get_drive_identifier(&dev, &identifier) < 0) {
+			close(dev.fd);
+			continue;
+		}
+		if (found < count && buf) {
+			strncpy(buf[found].name,          names[i],               TAPE_DEVNAME_LEN_MAX + 1);
+			strncpy(buf[found].vendor,        identifier.vendor_id,   TAPE_VENDOR_NAME_LEN_MAX + 1);
+			strncpy(buf[found].model,         identifier.product_id,  TAPE_MODEL_NAME_LEN_MAX + 1);
+			strncpy(buf[found].serial_number, identifier.unit_serial, TAPE_SERIAL_LEN_MAX + 1);
+			strncpy(buf[found].product_rev,   identifier.product_rev, PRODUCT_REV_LENGTH + 1);
+			strncpy(buf[found].product_name,  _generate_product_name(identifier.product_id), PRODUCT_NAME_LENGTH + 1);
+			if (! ioctl(dev.fd, SG_GET_SCSI_ID, &scsi_id)) {
+				buf[found].host    = scsi_id.host_no;
+				buf[found].channel = scsi_id.channel;
+				buf[found].target  = scsi_id.scsi_id;
+				buf[found].lun     = scsi_id.lun;
+			}
+		}
+		found++;
+		close(dev.fd);
+	}
+	return found;
+}
+#else
 int sg_get_device_list(struct tc_drive_info *buf, int count)
 {
 	int ret = -1;
@@ -4466,6 +4521,7 @@ int sg_get_device_list(struct tc_drive_info *buf, int count)
 
 	return found;
 }
+#endif /* mingw_PLATFORM */
 
 void sg_help_message(const char *progname)
 {
@@ -5299,10 +5355,17 @@ struct tape_ops *tape_dev_get_ops(void)
 	return &sg_handler;
 }
 
+#ifndef mingw_PLATFORM
 extern char tape_linux_sg_dat[];
+#endif
 
 const char *tape_dev_get_message_bundle_name(void **message_data)
 {
+#ifndef mingw_PLATFORM
 	*message_data = tape_linux_sg_dat;
+#else
+	/* Windows: messages\tape_linux_sg.dat is opened by name */
+	*message_data = NULL;
+#endif
 	return "tape_linux_sg";
 }

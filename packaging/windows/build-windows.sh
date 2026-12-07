@@ -6,9 +6,15 @@
 # every UCRT64 DLL it loads (found with ldd), so nothing from MSYS2 is
 # needed at run time.
 #
+# The LTFS core (ltfs.exe, mkltfs.exe, ltfsck.exe, plugins, messages) is
+# built from this repository by build-core.sh and goes to ltfs\bin; the
+# WinFsp installer goes to redist\ (the setup runs it when WinFsp is
+# missing), and the licence texts of every bundled library to licenses\.
+#
 # usage: packaging/windows/build-windows.sh [build-dir]
-# env:   LTFS_WINDOWS_CORE=<dir with ltfs.exe, mkltfs.exe, ltfsck.exe + DLLs>
-#        (the Windows LTFS core, once it exists; copied to ltfs\bin)
+# env:   LTFS_WINDOWS_CORE=<dir>  use an already staged core instead of building it
+#        WINFSP_MSI=<file>        local copy of the WinFsp installer (else downloaded)
+#        WINFSP_DIR=<dir>         WinFsp install folder (for its licence text)
 
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -17,6 +23,12 @@ BUILD="${1:-$ROOT/build/windows}"
 NAME="ltfs-gui-${VERSION}-windows-x64"
 DIST="$ROOT/dist"
 STAGE="$DIST/$NAME"
+
+# WinFsp release bundled with the installer (github.com/winfsp/winfsp)
+WINFSP_VERSION="2.2.26323"
+WINFSP_URL="https://github.com/winfsp/winfsp/releases/download/v2.2/winfsp-${WINFSP_VERSION}.msi"
+WINFSP_SHA256="36ce01f9eedbbe6842b7fb4bedc79d7d4f71983e8aceb6877b46a07b331c7e19"
+WINFSP_DIR="${WINFSP_DIR:-/c/Program Files (x86)/WinFsp}"
 
 if [[ "${MSYSTEM:-}" != "UCRT64" ]]; then
   echo "Run this from an MSYS2 UCRT64 shell (MSYSTEM=$MSYSTEM)" >&2
@@ -49,17 +61,58 @@ for pass in 1 2 3; do
   while IFS= read -r -d '' f; do copy_deps "$f"; done < <(find "$STAGE" -name '*.exe' -print0 -o -name '*.dll' -print0)
 done
 
-if [[ -n "${LTFS_WINDOWS_CORE:-}" ]]; then
-  echo "== Bundling the Windows LTFS core from $LTFS_WINDOWS_CORE"
-  mkdir -p "$STAGE/ltfs/bin"
-  cp -a "$LTFS_WINDOWS_CORE/." "$STAGE/ltfs/bin/"
-else
-  echo "== No LTFS_WINDOWS_CORE: drive tools only (mount/format need the Windows core)"
+if [[ -z "${LTFS_WINDOWS_CORE:-}" ]]; then
+  echo "== Building the Windows LTFS core"
+  CORE_BUILD="$(dirname "$BUILD")/windows-core"
+  "$ROOT/packaging/windows/build-core.sh" "$CORE_BUILD" "$CORE_BUILD/stage"
+  LTFS_WINDOWS_CORE="$CORE_BUILD/stage"
 fi
+echo "== Bundling the Windows LTFS core from $LTFS_WINDOWS_CORE"
+mkdir -p "$STAGE/ltfs/bin"
+cp -a "$LTFS_WINDOWS_CORE/." "$STAGE/ltfs/bin/"
+
+echo "== WinFsp $WINFSP_VERSION installer"
+if [[ -z "${WINFSP_MSI:-}" ]]; then
+  WINFSP_MSI="$BUILD/winfsp-${WINFSP_VERSION}.msi"
+  [[ -f "$WINFSP_MSI" ]] || curl -fsSL --retry 3 -o "$WINFSP_MSI" "$WINFSP_URL"
+fi
+echo "$WINFSP_SHA256  $WINFSP_MSI" | sha256sum -c --quiet - \
+  || { echo "WinFsp installer does not match the pinned SHA-256" >&2; exit 1; }
+mkdir -p "$STAGE/redist"
+cp "$WINFSP_MSI" "$STAGE/redist/winfsp-${WINFSP_VERSION}.msi"
 
 cp "$ROOT/LICENSE" "$STAGE/LICENSE.txt"
 cp "$ROOT/NOTICES" "$STAGE/NOTICES.txt"
 cp "$ROOT/README_LTFS_GUI.md" "$STAGE/README.md"
+
+echo "== Licences of the bundled libraries"
+# Each DLL's MSYS2 package (Qt plugins sit in subfolders, as under
+# /ucrt64/share/qt6/plugins), then every licence file that package installs.
+( cd "$STAGE" && find . -name '*.dll' ! -path './ltfs/bin/plugins/*' ! -name 'libltfs-0.dll' ) | while read -r rel; do
+  rel="${rel#./}"
+  base="$(basename "$rel")"
+  for candidate in "/ucrt64/bin/$base" "/ucrt64/share/qt6/plugins/$rel"; do
+    if [[ -f "$candidate" ]]; then
+      pacman -Qqo "$candidate" 2>/dev/null && break
+    fi
+  done
+done | sort -u > "$BUILD/bundled-packages.txt"
+while read -r pkg; do
+  short="${pkg#mingw-w64-ucrt-x86_64-}"
+  files="$(pacman -Ql "$pkg" | awk '{print $2}' | grep -v '/$' \
+           | grep -iE '/share/licenses/.+|/(licen[cs]e|copying|notice|copyright)[^/]*$' || true)"
+  if [[ -z "$files" ]]; then
+    echo "  no licence file in $pkg" >&2
+    continue
+  fi
+  mkdir -p "$STAGE/licenses/$short"
+  while read -r f; do
+    cp "$f" "$STAGE/licenses/$short/"
+  done <<< "$files"
+done < "$BUILD/bundled-packages.txt"
+mkdir -p "$STAGE/licenses/winfsp"
+cp "$WINFSP_DIR/License.txt" "$STAGE/licenses/winfsp/License.txt"
+echo "licences for $(wc -l < "$BUILD/bundled-packages.txt") packages + WinFsp"
 
 echo "== Self-test with a clean PATH"
 # The console CLI runs the same report; a missing DLL would make Windows
@@ -78,6 +131,7 @@ rm -f "$DIST/$NAME-portable.zip"
 
 echo "== Installer"
 makensis -V2 -DVERSION="$VERSION" -DSTAGE="$(cygpath -w "$STAGE")" \
+  -DWINFSP_MSI="winfsp-${WINFSP_VERSION}.msi" \
   -DOUTFILE="$(cygpath -w "$DIST/$NAME-setup.exe")" "$(cygpath -w "$ROOT/packaging/windows/installer.nsi")"
 
 ls -la "$DIST/$NAME-portable.zip" "$DIST/$NAME-setup.exe"

@@ -10,7 +10,7 @@ The app talks to drives directly with SCSI commands (pass-through), so it needs 
 |---|---|---|---|
 | Find drives | sysfs (`st` and `sg`) | tape class driver (`\\.\TapeN`) and SCSI adapters | not yet |
 | Drive tools (info, status, MAM, compression, diagnostics) | SG_IO on `/dev/sgN` | `IOCTL_SCSI_PASS_THROUGH_DIRECT` | not yet (IOKit planned) |
-| Mount, format, check (LTFS core) | yes (FUSE) | in development (WinFsp port of the LTFS core) | needs macFUSE; packaging in progress |
+| Mount, format, check (LTFS core) | yes (FUSE) | LTFS core ported (WinFsp, drive letters); works with a simulated tape, tape drives need the Windows SCSI backend (in development) | needs macFUSE; packaging in progress |
 
 ## Tabs
 
@@ -30,6 +30,16 @@ The drive chosen at the top of the window is used by every tab. The status bar s
 
 - **Linux**: your user needs read/write access to `/dev/sg*` for the drive. On most distributions that is the `tape` group: `sudo usermod -aG tape $USER`, then log out and in.
 - **Windows**: direct drive commands need Administrator rights. Use **Restart as Administrator** in the toolbar. A drive in use by another program (for example the HPE StoreOpen LTFS service) cannot be opened until that program releases it.
+
+## Windows: LTFS core and WinFsp
+
+The Windows packages carry this repository's LTFS core (`ltfs.exe`, `mkltfs.exe`, `ltfsck.exe`, plugins, message files and `ltfs.conf`) in `ltfs\bin`. `ltfs.exe` mounts a tape as a drive letter through WinFsp:
+
+> WinFsp - Windows File System Proxy, Copyright (C) Bill Zissimopoulos. https://github.com/winfsp/winfsp
+
+The installer installs WinFsp when it is missing (the WinFsp installer is also in `redist\` of the portable zip). WinFsp is used under its FLOSS licence exception; its licence is in `licenses\winfsp`.
+
+On Windows, `ltfs.exe` labels the drive letter with the tape's volume name, reports the file system as LTFS, and gives the files to the account that mounted the tape. Unmount by stopping `ltfs.exe` with Ctrl+C (the app does this for tapes it mounted); LTFS writes the index before it exits.
 
 ## Command line: ltfs-gui-cli
 
@@ -88,7 +98,7 @@ QT_QPA_PLATFORM=offscreen ctest --test-dir build/gui --output-on-failure
 
 This builds `ltfs-gui` (the app), `ltfs-gui-cli` (the command line) and `ltfs-gui-tests` (core unit tests).
 
-- **Windows**: build in an MSYS2 UCRT64 shell (`mingw-w64-ucrt-x86_64-qt6-base`, `cmake`, `ninja`). `packaging/windows/build-windows.sh` makes the portable zip and the installer.
+- **Windows**: build in an MSYS2 UCRT64 shell (`mingw-w64-ucrt-x86_64-qt6-base`, `cmake`, `ninja`). `packaging/windows/build-windows.sh` makes the portable zip and the installer; it builds the LTFS core with `packaging/windows/build-core.sh`, which also needs WinFsp with its developer files and the UCRT64 packages `autotools`, `libtool`, `pkgconf`, `icu` and `libxml2`.
 - **macOS**: `brew install qtbase ninja`, then add `-DCMAKE_PREFIX_PATH="$(brew --prefix qtbase)"`.
 
 The LTFS core (`ltfs`, `mkltfs`, `ltfsck`) builds with autotools as described in [README.md](README.md).

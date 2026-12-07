@@ -18,6 +18,14 @@ struct DriveInfo {
     QString ltoGeneration;   // "LTO-5", or empty
     bool identified = false; // INQUIRY answered
     QString accessError;     // why the drive could not be opened, if it could not
+    // false: the OS lists the drive but no path to it exists from here (for
+    // example no Windows driver and no Administrator rights). controlPath is
+    // then only a description and accessError says why.
+    bool reachable = true;
+    // Windows: Plug and Play instance ID, and whether no driver is installed
+    // for the drive (Device Manager "Other devices").
+    QString pnpInstanceId;
+    bool needsDriver = false;
 
     QString displayName() const;   // "HP Ultrium 5-SCSI (LTO-5) [S/N HU1234]"
     QString shortName() const;     // "HP Ultrium 5-SCSI"

@@ -58,6 +58,7 @@ host_linux=no
 host_mac=no
 host_freebsd=no
 host_netbsd=no
+host_windows=no
 
 case "${host_os}" in
     linux*)
@@ -71,6 +72,9 @@ case "${host_os}" in
         ;;
     netbsd*)
         host_netbsd=yes
+        ;;
+    mingw*)
+        host_windows=yes
         ;;
     *)
         AC_MSG_ERROR(["OS $host_os is not supported"])
@@ -299,13 +303,50 @@ fi
 dnl
 dnl Check for FUSE, libuuid, and libxml2
 dnl
-PKG_CHECK_MODULES([FUSE_MODULE], [fuse >= 2.6.0])
+if test "x${host_windows}" = "xyes"
+then
+    dnl Windows (MinGW-w64): FUSE comes from WinFsp's FUSE 2.8 compatible API.
+    dnl Its default folder has spaces, so use the 8.3 short path.
+    AC_ARG_WITH([winfsp],
+        [AS_HELP_STRING([--with-winfsp=DIR],[WinFsp install folder with the Developer files (Windows only)])],
+        [winfsp_dir=$withval],
+        [winfsp_dir="`cygpath -m -s 'C:/Program Files (x86)/WinFsp' 2>/dev/null`"])
+    AC_MSG_CHECKING([for WinFsp FUSE headers])
+    if test -f "${winfsp_dir}/inc/fuse/fuse.h"
+    then
+        AC_MSG_RESULT([${winfsp_dir}])
+    else
+        AC_MSG_ERROR([WinFsp with its Developer files is needed (winfsp.dev); pass --with-winfsp=DIR])
+    fi
+    WINFSP_DIR="${winfsp_dir}"
+    AC_SUBST([WINFSP_DIR])
+    FUSE_MODULE_CFLAGS="-I${winfsp_dir}/inc/fuse"
+    dnl Delay-loaded: the DLL is loaded from WinFsp's install folder at run time
+    dnl (src/libltfs/arch/win/win_util.c), never bundled.
+    dnl Linked through LIBS (added at the end of configure) so it comes after
+    dnl the objects on every link line; -Wl, keeps libtool from dropping it
+    dnl from plugin DLL links.
+    FUSE_MODULE_LIBS=""
+    WINFSP_DELAYLIB="`pwd`/src/libltfs/arch/win/libwinfsp-delay.a"
+    case "${host_cpu}" in
+        aarch64*) winfsp_arch=a64 ;;
+        x86_64*)  winfsp_arch=x64 ;;
+        *)        winfsp_arch=x86 ;;
+    esac
+    AC_MSG_NOTICE([creating the WinFsp delay-load import library (${winfsp_arch})])
+    sh "${srcdir}/src/libltfs/arch/win/mkdelaylib.sh" "${winfsp_dir}" src/libltfs/arch/win "${winfsp_arch}"         || AC_MSG_ERROR([could not create the WinFsp import library (needs objdump and dlltool)])
+    UUID_MODULE_CFLAGS=""
+    UUID_MODULE_LIBS="-lrpcrt4"
+else
+    PKG_CHECK_MODULES([FUSE_MODULE], [fuse >= 2.6.0])
+fi
 PKG_CHECK_MODULES([LIBXML2_MODULE], [libxml-2.0 >= 2.6.16])
 
 if test "x${host_mac}" = "xyes"
 then
     PKG_CHECK_MODULES([UUID_MODULE], [uuid >= 1.6])
-else
+elif test "x${host_windows}" = "xno"
+then
     PKG_CHECK_MODULES([UUID_MODULE], [uuid >= 1.36])
 fi
 
@@ -315,7 +356,7 @@ dnl
 AC_CHECK_LIB(pthread, pthread_create,,
     [AC_MSG_ERROR([required library pthread missing])])
 
-if test "x${host_mac}" = "xno"
+if test "x${host_mac}" = "xno" -a "x${host_windows}" = "xno"
 then
     AC_CHECK_LIB(rt, clock_gettime,,
         [AC_MSG_ERROR([required library rt missing])])
@@ -486,8 +527,9 @@ then
     OPT_FLAGS="-D_FORTIFY_SOURCE=2 -O2 -g -fno-strict-aliasing"
 else
     OPT_FLAGS="-D_FORTIFY_SOURCE=0 -O0 -ggdb"
-    if test "x$CLANG" = 'xno'
+    if test "x$CLANG" = 'xno' -a "x${host_windows}" = "xno"
     then
+        dnl -rdynamic is ELF-only (backtrace symbols); not for Windows PE
         AM_CFLAGS="${AM_CFLAGS} -fkeep-inline-functions -rdynamic"
     fi
     if test "x$use_debug" = "xyes"
@@ -601,7 +643,13 @@ else
     SED='sed'
 fi
 
-if test "x${host_mac}" = "xno"
+if test "x${host_windows}" = "xyes"
+then
+    dnl libtool builds DLLs only with -no-undefined; Windows has no libdl.
+    MODULE_CHECK_LD='-no-undefined -Wl,--no-undefined'
+    AM_CFLAGS="${AM_CFLAGS} -Dmingw_PLATFORM -D_FILE_OFFSET_BITS=64 -D__USE_MINGW_ANSI_STDIO=1 -D_WIN32_WINNT=0x0602 -I\$(top_srcdir)/src/libltfs/arch/win/compat"
+    AM_LDFLAGS="${AM_LDFLAGS} -lws2_32 -lrpcrt4"
+elif test "x${host_mac}" = "xno"
 then
     MODULE_CHECK_LD='-Wl,--no-undefined,--as-needed'
     AM_LDFLAGS="${AM_LDFLAGS} -ldl"
@@ -609,6 +657,10 @@ fi
 
 AM_CFLAGS=`echo ${AM_CFLAGS} | ${SED} 's|-D_FORTIFY_SOURCE=. ||g'`
 AM_LDFLAGS="${AM_LDFLAGS} ${MODULE_CHECK_LD} ${FUSE_MODULE_LIBS} ${UUID_MODULE_LIBS} ${LIBXML2_MODULE_LIBS} ${ICU_MODULE_LIBS} ${SNMP_MODULE_LIBS_A} ${SNMP_MODULE_LIBS}"
+if test "x${host_windows}" = "xyes"
+then
+    LIBS="${LIBS} -Wl,${WINFSP_DELAYLIB}"
+fi
 CFLAGS="${CFLAGS} ${OPT_FLAGS}"
 
 dnl
@@ -619,6 +671,7 @@ AM_CONDITIONAL([ENABLE_LIN_TAPE], [test "x${lintape}" = "xyes"])
 AM_CONDITIONAL([PLATFORM_MAC], [test "x${host_mac}" = "xyes"])
 AM_CONDITIONAL([PLATFORM_FREEBSD], [test "x${host_freebsd}" = "xyes"])
 AM_CONDITIONAL([PLATFORM_NETBSD], [test "x${host_netbsd}" = "xyes"])
+AM_CONDITIONAL([PLATFORM_WINDOWS], [test "x${host_windows}" = "xyes"])
 AM_CONDITIONAL([CHK_MESSAGE], [test "x${use_msg_check}" = "xyes"])
 AM_CONDITIONAL([OSS], [true])
 
@@ -645,6 +698,7 @@ AC_CONFIG_FILES([
     src/tape_drivers/generic/itdtimg/Makefile
     src/tape_drivers/linux/lin_tape/Makefile
     src/tape_drivers/linux/sg/Makefile
+    src/tape_drivers/windows/sg/Makefile
     src/tape_drivers/osx/iokit/Makefile
     src/tape_drivers/freebsd/cam/Makefile
     src/tape_drivers/netbsd/scsipi-ibmtape/Makefile

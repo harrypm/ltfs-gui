@@ -163,15 +163,17 @@ void FormatTab::runTool(const QString &program, const QStringList &arguments, co
     for (QPushButton *b : m_toolButtons)
         b->setEnabled(false);
     m_output->appendLine(QStringLiteral("\n=== %1 ===").arg(what));
-    m_tool->start(program, arguments, [this](const QString &l) { m_output->appendLine(l); }, [this, what](int code, bool crashed) {
+    m_tool->start(program, arguments, [this](const QString &l) { m_output->appendLine(l); }, [this, what, program](int code, bool crashed) {
         if (!m_busyControlPath.isEmpty())
             m_ctx.jobs->setExternalBusy(m_busyControlPath, false);
         updateToolsState();
-        const bool ok = code == 0 && !crashed;
-        m_output->appendLine(ok ? QStringLiteral("%1 finished successfully.").arg(what)
-                                : QStringLiteral("%1 failed (exit code %2).").arg(what).arg(code));
+        const ToolExit result = interpretToolExit(program, code);
+        const bool ok = result.success && !crashed;
+        const QString meaning = crashed ? QStringLiteral("the program crashed") : result.meaning;
+        m_output->appendLine(ok ? QStringLiteral("%1 finished successfully (%2).").arg(what, meaning)
+                                : QStringLiteral("%1 failed (exit code %2: %3).").arg(what).arg(code).arg(meaning));
         if (!ok)
-            QMessageBox::critical(this, what, QStringLiteral("%1 failed (exit code %2). The output pane has the details.").arg(what).arg(code));
+            QMessageBox::critical(this, what, QStringLiteral("%1 failed (exit code %2: %3). The output pane has the details.").arg(what).arg(code).arg(meaning));
     });
 }
 

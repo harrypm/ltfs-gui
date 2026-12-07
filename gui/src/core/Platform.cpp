@@ -2,6 +2,7 @@
 
 #include <QCoreApplication>
 #include <QDir>
+#include <QSettings>
 #include <QSysInfo>
 
 #ifdef Q_OS_WIN
@@ -71,6 +72,19 @@ bool relaunchElevated(const QStringList &, QString *error)
     return false;
 }
 #endif
+
+QString winFspInstallDir()
+{
+#ifdef Q_OS_WIN
+    // WinFsp registers under the 32-bit registry view (WOW6432Node)
+    for (const char *key : {"HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\WinFsp", "HKEY_LOCAL_MACHINE\\SOFTWARE\\WinFsp"}) {
+        const QString dir = QSettings(QString::fromLatin1(key), QSettings::NativeFormat).value(QStringLiteral("InstallDir")).toString();
+        if (!dir.isEmpty() && QDir(dir).exists(QStringLiteral("bin")))
+            return QDir::cleanPath(dir);
+    }
+#endif
+    return QString();
+}
 
 QString describeSystem()
 {

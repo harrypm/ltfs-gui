@@ -2,6 +2,7 @@
 // MAM encoding and LTFS command lines. No drive needed.
 
 #include "core/Cdb.h"
+#include "core/Encryption.h"
 #include "core/LogPages.h"
 #include "core/LtfsTools.h"
 #include "core/Mam.h"
@@ -295,6 +296,18 @@ private slots:
         QCOMPARE(mountArguments(m), (QStringList{"-o", "devname=/dev/sg3", "-o", "sync_type=time@5", "-o", "ro",
                                                  "-o", "capture_index=/tmp", "-o", "noatime", "/home/u/LTFS/ABC123"}));
 
+        // Windows device names survive FUSE's option parser (backslash escapes)
+        MountOptions w;
+        w.devName = QStringLiteral("\\\\.\\Tape0");
+        w.mountPoint = QStringLiteral("T:");
+        w.syncType.clear();
+        QCOMPARE(mountArguments(w), (QStringList{"-o", "devname=\\\\\\\\.\\\\Tape0", "T:"}));
+        // global drive letter (visible to every session): \\.\T:
+        w.globalDriveLetter = true;
+        QCOMPARE(mountArguments(w).last(), QStringLiteral("\\\\.\\T:"));
+        w.mountPoint = QStringLiteral("C:/mnt/tape"); // folders are left alone
+        QCOMPARE(mountArguments(w).last(), QStringLiteral("C:/mnt/tape"));
+
         CheckOptions c;
         c.devName = QStringLiteral("/dev/sg3");
         c.rollbackGeneration = 4;
@@ -304,6 +317,111 @@ private slots:
         QCOMPARE(checkArguments(c), (QStringList{"-z", "/dev/sg3"}));
 
         QCOMPARE(sanitizeMountName(QStringLiteral("  My Tape/2026!")), QStringLiteral("My_Tape_2026"));
+    }
+
+    void toolExitCodes()
+    {
+        // ltfsck returns 1 (PROG_TREAT_SUCCESS) for a consistent volume
+        QVERIFY(interpretToolExit(QStringLiteral("/usr/bin/ltfsck"), 0).success);
+        const ToolExit checked = interpretToolExit(QStringLiteral("C:/LTFS/ltfsck.exe"), 1);
+        QVERIFY(checked.success);
+        QVERIFY(checked.meaning.contains(QStringLiteral("consistent")));
+        QVERIFY(interpretToolExit(QStringLiteral("mkltfs"), 1).meaning.contains(QStringLiteral("unformatted")));
+        // anything beyond bit 0 is a failure, and every set bit is named
+        const ToolExit bad = interpretToolExit(QStringLiteral("ltfsck"), 0x04 | 0x08);
+        QVERIFY(!bad.success);
+        QVERIFY(bad.meaning.contains(QStringLiteral("could not be repaired")));
+        QVERIFY(bad.meaning.contains(QStringLiteral("device error")));
+        QVERIFY(!interpretToolExit(QStringLiteral("ltfsck"), 0x10).success);
+        // ltfs itself: only 0 is success
+        QVERIFY(!interpretToolExit(QStringLiteral("ltfs.exe"), 1).success);
+        // a Windows crash status is never read as flags
+        QVERIFY(!interpretToolExit(QStringLiteral("ltfsck.exe"), int(0xC0000005)).success);
+    }
+    void encryptionPages()
+    {
+        using namespace ltfsgui::enc;
+        // capabilities: one AES-256-GCM descriptor, encrypt/decrypt capable (10b)
+        QByteArray caps(20 + 24, '\0');
+        caps[1] = 0x10; caps[3] = char(caps.size() - 4);
+        caps[20] = 1; caps[23] = 20;          // index 1, descriptor length 20
+        caps[24] = char(0x10 | (2 << 2) | 2); // DELB_C, DECRYPT_C=2, ENCRYPT_C=2
+        caps[30] = 0x00; caps[31] = 0x20;     // key size 32
+        caps[40] = 0x00; caps[41] = 0x01; caps[42] = 0x00; caps[43] = 0x14;
+        const Capabilities c = parseCapabilities(caps);
+        QVERIFY(c.valid);
+        QCOMPARE(c.algorithms.size(), 1);
+        QCOMPARE(c.algorithms[0].name(), QStringLiteral("AES-256-GCM"));
+        QCOMPARE(int(c.algorithms[0].keySize), 32);
+        QCOMPARE(int(c.algorithms[0].encryptCapable), 2);
+
+        // status: encrypt on, mixed, all-nexus key scope, DKi descriptor
+        QByteArray st(24 + 4 + 12, '\0');
+        st[1] = 0x20; st[3] = char(st.size() - 4);
+        st[4] = 0x02; st[5] = 2; st[6] = 3; st[7] = 1; st[12] = 0x10;
+        st[24] = 0x01; st[27] = 12;
+        st.replace(28, 12, QByteArray("LTF") + QByteArray::fromHex("000000000000000001"));
+        const Status s = parseStatus(st);
+        QVERIFY(s.valid);
+        QCOMPARE(int(s.encryptionMode), int(EncryptOn));
+        QCOMPARE(int(s.decryptionMode), int(DecryptMixed));
+        QCOMPARE(int(s.parametersControl), 1);
+        QCOMPARE(s.keyDescriptors.size(), 1);
+        QCOMPARE(dkiToLtfs(s.keyDescriptors[0].data), QStringLiteral("LTF000000000000000001"));
+
+        // next block: encrypted, decryptable
+        QByteArray nb(16, '\0');
+        nb[1] = 0x21; nb[3] = 12; nb[11] = 7; nb[12] = 0x05;
+        const NextBlockStatus n = parseNextBlockStatus(nb);
+        QVERIFY(n.valid);
+        QCOMPARE(n.logicalObject, quint64(7));
+        QCOMPARE(int(n.encryptionStatus), 5);
+    }
+
+    void encryptionSetPage()
+    {
+        using namespace ltfsgui::enc;
+        QByteArray key, dki;
+        QString error;
+        QVERIFY(!parseKey(QStringLiteral("1234"), &key, &error));
+        const QString hex = QStringLiteral("00112233445566778899AABBCCDDEEFF00112233445566778899AABBCCDDEEFF");
+        QVERIFY(parseKey(hex, &key, &error));
+        QByteArray fromB64;
+        QVERIFY(parseKey(keyToLtfs(key), &fromB64, &error)); // LTFS base64 form round-trips
+        QCOMPARE(fromB64, key);
+        QVERIFY(!parseDki(QStringLiteral("LTF12"), &dki, &error));
+        QVERIFY(parseDki(QStringLiteral("LTF000000000000000001"), &dki, &error));
+        QCOMPARE(dki.size(), kDkiLength);
+
+        // same bytes LTFS's sg_set_key sends: scope 010b, encrypt, mixed, index 1, DKi type 01h
+        Settings s;
+        s.key = key;
+        s.dki = dki;
+        const QByteArray p = buildSetDataEncryption(s, &error);
+        QCOMPARE(p.size(), 20 + 32 + 4 + 12);
+        QCOMPARE(quint8(p[1]), quint8(0x10));
+        QCOMPARE(quint8(p[4]), quint8(0x40));
+        QCOMPARE(quint8(p[6]), quint8(2));
+        QCOMPARE(quint8(p[7]), quint8(3));
+        QCOMPARE(quint8(p[8]), quint8(1));
+        QCOMPARE(quint8(p[19]), quint8(32));
+        QCOMPARE(p.mid(20, 32), key);
+        QCOMPARE(quint8(p[52]), quint8(0x01));
+        QCOMPARE(p.mid(56, 12), dki);
+
+        // off: no key allowed, 20-byte page
+        Settings off;
+        off.encryptionMode = EncryptOff;
+        off.decryptionMode = DecryptOff;
+        QCOMPARE(buildSetDataEncryption(off, &error).size(), 20);
+        off.key = key;
+        QVERIFY(buildSetDataEncryption(off, &error).isEmpty());
+        // a key is required to encrypt
+        Settings missing;
+        QVERIFY(buildSetDataEncryption(missing, &error).isEmpty());
+        QCOMPARE(generateKey().size(), kKeyLength);
+        QVERIFY(generateKey() != generateKey());
+        QVERIFY(ltfsMountOptions(key, dki).startsWith(QStringLiteral("kmi_backend=simple, kmi_dk=")));
     }
 };
 

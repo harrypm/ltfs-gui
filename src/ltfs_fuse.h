@@ -72,10 +72,17 @@ extern "C" {
 #include "libltfs/plugin.h"
 #include "libltfs/uthash.h"
 
+#ifdef mingw_PLATFORM
+/* WinFsp's native FUSE API names its structures fuse_*; same fields. */
+typedef struct fuse_statvfs ltfs_fuse_statvfs_t;
+#else
+typedef struct statvfs ltfs_fuse_statvfs_t;
+#endif
+
 struct ltfs_fuse_data {
 	bool first_parsing_pass;       /**< Just looking for a config file? If so, don't print help */
 
-	struct statvfs fs_stats;       /**< Filesystem stats */
+	ltfs_fuse_statvfs_t fs_stats;  /**< Filesystem stats */
 
 	pid_t pid_orig;                /**< Process ID of LTFS at launched (before background exec) */
 

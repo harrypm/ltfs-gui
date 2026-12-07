@@ -54,7 +54,9 @@
 extern "C" {
 #endif
 
-#ifdef mingw_PLATFORM
+/* MinGW-w64 has winpthreads: it uses the POSIX code below. The private
+ * arch/win thread layer was only for MinGW toolchains without pthreads. */
+#if defined(mingw_PLATFORM) && !defined(__MINGW64_VERSION_MAJOR)
 #include "arch/win/win_thread.h"
 #else
 
@@ -208,7 +210,7 @@ static inline ltfs_thread_t ltfs_thread_self(void)
 
 static inline int ltfs_thread_yield(void)
 {
-#if defined (__APPLE__) || defined(__FreeBSD__) || defined(__NetBSD__)
+#if defined (__APPLE__) || defined(__FreeBSD__) || defined(__NetBSD__) || defined(mingw_PLATFORM)
 	return sched_yield();
 #else
 	return pthread_yield();
