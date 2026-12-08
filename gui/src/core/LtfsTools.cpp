@@ -283,9 +283,9 @@ QStringList mountPrerequisiteProblems()
             problems << QStringLiteral("macFUSE is not installed. Mounting needs it: %1 (allow its system extension in "
                                        "System Settings > Privacy & Security, then restart).").arg(QLatin1String(platform::kMacFuseUrl));
         else
-            problems << QStringLiteral("macFUSE is not installed. Mounting needs it. Its installer comes with LTFS Manager "
-                                       "(Install macFUSE on the Mount tab opens it): %1. Afterwards allow its system extension "
-                                       "in System Settings > Privacy & Security, then restart.").arg(installer);
+            problems << QStringLiteral("macFUSE is not installed. Mounting needs it. Its installer comes with LTFS Manager: the "
+                                       "Mount tab's Install macFUSE button opens it, or run: open \"%1\". Afterwards allow its "
+                                       "system extension in System Settings > Privacy & Security, then restart.").arg(installer);
     }
 #else
     // The LTFS core links FUSE 2 (libfuse.so.2), which mounts through the

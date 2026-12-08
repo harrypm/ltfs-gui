@@ -59,3 +59,22 @@ Also checked: `AppImage cli tools` and a link named `ltfs-gui-cli` run the comma
 
 - The .deb build with the new dependency line, the aarch64 AppImage, and everything on macOS (fallback libfuse, the bundled macFUSE installer, the Install macFUSE button): these need GitHub's builders, so a commit and push of `release/1.0.1`.
 - Windows on this PC: builds, 5/5 tests, the window test passes with the new text check.
+
+## Later the same day: committed, GitHub builders, and the Intel Mac Mini
+
+"commit and push current work though / then continue": committed as bff912f on `release/1.0.1` and pushed. On GitHub both AppImages (x86_64, aarch64), both .deb packages (with `fuse3 | fuse` as a dependency and `fusermount` present after an install without recommended packages) and all eight bare-system runs passed. The macOS jobs of that commit failed, as the Mac Mini had shown in the meantime they would.
+
+"You have both x86 and M1 macs on runners locally for testing": the macOS package was built from the working tree on the Intel Mac Mini over SSH (macOS 15.8, Homebrew Qt 6.12.1, macFUSE not installed, so the Mac a user without macFUSE has). The M1 MacBook did not answer.
+
+Found and fixed there:
+
+- macFUSE's `libfuse.2.dylib` loads `MFMount.framework` from `/Library/Filesystems/macfuse.fs`; a copy of libfuse alone does not load on a Mac without macFUSE (tried with dlopen: "Library not loaded"). The fallback now carries that framework and the copy of libfuse points at it (`@loader_path`). With it, libfuse loads and `fuse_version()` answers.
+- The build no longer needs macFUSE installed: headers, libfuse and the framework come out of the installer package (`pkgutil --expand-full`), with a relocated `fuse.pc`. `build-core.sh` got `LTFS_CORE_SKIP_CHECK=1` because the staged programs only start once the app has its libfuse.
+- `codesign` refused the app ("resource fork, Finder information, or similar detritus"): the installer file brings Finder attributes from its disk image; `xattr -cr` before signing.
+- The packaged app had no offscreen platform plugin, so `--gui-test` and `--screenshots` aborted outside a desktop session; it is copied in now, as in the other packages.
+- The window test expected Mount Tape to be enabled whenever ltfs is found; without macFUSE (or WinFsp) the app turns it off. The test follows that now and checks that Install macFUSE is offered.
+- The Mount tab's note named the installer's full path; in the window it is now one sentence above the button (the self-test and the command line keep the path, as `open "<path>"`).
+
+Result on the Mini (no macFUSE): 5/5 tests; libfuse in use is the copy in the app; mkltfs and ltfsck work on a file tape, ltfs starts; the programs load only macOS and the app; self-test names the installer; window test 17 passed, 0 failed ("Mount Tape is disabled ... mount prerequisites missing", "Install macFUSE is offered"); screenshot of the Mount tab looked at. From the finished disk image (77.9 MB; 1.0.0 was 53 MB): signature valid, mkltfs formats a file tape, the update check reaches GitHub, the installer package is still signed and notarised by its developer.
+
+Not tried: clicking Install macFUSE and going through the installer (it needs an administrator and a restart), mounting, and a real drive on macOS.

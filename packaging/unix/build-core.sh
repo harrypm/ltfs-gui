@@ -18,6 +18,8 @@
 # usage: packaging/unix/build-core.sh [build-dir] [out-dir]
 # env:   CONFIGURE_FLAGS  extra ./configure arguments
 #        JOBS             parallel make jobs (default: number of CPUs)
+#        LTFS_CORE_SKIP_CHECK=1  stage only, do not run the staged programs
+#                         (macOS package: they start once libfuse is in the app)
 # needs: autoconf, automake, libtool, pkg-config, ICU (with genrb), libxml2,
 #        uuid (Linux), FUSE 2 headers (Linux libfuse-dev, macOS macFUSE),
 #        patchelf (Linux).
@@ -89,6 +91,12 @@ else
   for f in "$OUT"/bin/*; do patchelf --set-rpath '$ORIGIN/../lib' "$f"; done
   for f in "$OUT"/lib/libltfs.so.*.*; do patchelf --set-rpath '$ORIGIN' "$f"; done
   for f in "$OUT"/lib/ltfs/*.so; do patchelf --set-rpath '$ORIGIN/..' "$f"; done
+fi
+
+if [[ "${LTFS_CORE_SKIP_CHECK:-0}" == 1 ]]; then
+  # the caller checks the programs itself, after its own changes to them
+  echo "staged $(find "$OUT" -type f | wc -l | tr -d ' ') files in $OUT (not run here)"
+  exit 0
 fi
 
 echo "== Check from the staged folder"

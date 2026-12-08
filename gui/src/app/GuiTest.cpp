@@ -379,9 +379,28 @@ int runGuiTest(MainWindow &window, DriveModel &drives, JobRunner &jobs, const Gu
 
     QPushButton *mountButton = findButton(tabs->widget(tabIndex(tabs, QStringLiteral("Mount/Unmount"))), QStringLiteral("Mount Tape"));
     QPushButton *formatButton = findButton(tabs->widget(tabIndex(tabs, QStringLiteral("Format & Check"))), QStringLiteral("Format Tape"));
-    t.check(mountButton && mountButton->isEnabled() == tools.hasLtfs(),
-            QStringLiteral("Mount Tape is %1 (ltfs %2)").arg(tools.hasLtfs() ? QStringLiteral("enabled") : QStringLiteral("disabled"),
-                                                            tools.hasLtfs() ? tools.ltfs : QStringLiteral("not found")));
+    // Without WinFsp or macFUSE mounting cannot work and the button is off;
+    // on Linux the note about FUSE is advice only (see MountTab).
+    const bool mountPrerequisites = mountPrerequisiteProblems().isEmpty();
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
+    const bool mountExpected = tools.hasLtfs() && mountPrerequisites;
+#else
+    const bool mountExpected = tools.hasLtfs();
+#endif
+    t.check(mountButton && mountButton->isEnabled() == mountExpected,
+            QStringLiteral("Mount Tape is %1 (ltfs %2%3)").arg(mountExpected ? QStringLiteral("enabled") : QStringLiteral("disabled"),
+                                                              tools.hasLtfs() ? tools.ltfs : QStringLiteral("not found"),
+                                                              mountPrerequisites ? QString() : QStringLiteral(", mount prerequisites missing")));
+#if defined(Q_OS_MACOS)
+    if (!mountPrerequisites) {
+        // macFUSE is missing: the installer inside the app is offered
+        QPushButton *install = findButton(tabs->widget(tabIndex(tabs, QStringLiteral("Mount/Unmount"))), QStringLiteral("Install macFUSE..."));
+        const bool bundled = !platform::bundledMacFuseInstaller().isEmpty();
+        t.check(install && install->isHidden() != bundled,
+                QStringLiteral("Install macFUSE is %1").arg(bundled ? QStringLiteral("offered (the installer is in the app)")
+                                                                    : QStringLiteral("not offered (no installer in this build)")));
+    }
+#endif
     t.check(formatButton && formatButton->isEnabled() == tools.hasMkltfs(),
             QStringLiteral("Format Tape is %1 (mkltfs %2)").arg(tools.hasMkltfs() ? QStringLiteral("enabled") : QStringLiteral("disabled"),
                                                                tools.hasMkltfs() ? tools.mkltfs : QStringLiteral("not found")));

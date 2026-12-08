@@ -232,8 +232,10 @@ void MountTab::updateToolsState()
     const LtfsTools tools = locateTools();
     // what the system itself lacks to mount (WinFsp, macFUSE, FUSE 2 helper)
     const QStringList problems = mountPrerequisiteProblems();
+    // macOS: macFUSE is missing and its installer is inside the app
+    const bool offerInstaller = m_installFuse && !problems.isEmpty() && !platform::bundledMacFuseInstaller().isEmpty();
     if (m_installFuse)
-        m_installFuse->setVisible(!problems.isEmpty() && !platform::bundledMacFuseInstaller().isEmpty());
+        m_installFuse->setVisible(offerInstaller);
     if (tools.hasLtfs() && problems.isEmpty()) {
         m_toolsNote->setText(QString());
         m_toolsNote->hide();
@@ -241,7 +243,11 @@ void MountTab::updateToolsState()
         m_mountButton->setToolTip(tools.ltfs);
         return;
     }
-    if (tools.hasLtfs())
+    if (tools.hasLtfs() && offerInstaller)
+        // the command line names the installer's path; here the button is right below
+        m_toolsNote->setText(QStringLiteral("macFUSE is not installed. Mounting needs it: install it with the button below, then allow "
+                                            "its system extension in System Settings > Privacy & Security and restart."));
+    else if (tools.hasLtfs())
         m_toolsNote->setText(problems.join(QLatin1Char('\n')));
     else
 #ifdef Q_OS_WIN

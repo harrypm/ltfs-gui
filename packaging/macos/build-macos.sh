@@ -4,7 +4,7 @@
 #   LTFS Manager.app/Contents/MacOS/ltfs-gui, ltfs-gui-cli
 #   LTFS Manager.app/Contents/Frameworks, PlugIns     Qt (macdeployqt)
 #   LTFS Manager.app/Contents/Resources/ltfs/{bin,lib,etc}  this repository's LTFS core
-#   LTFS Manager.app/Contents/Resources/ltfs/lib/fuse       macFUSE's libfuse, as a fallback
+#   LTFS Manager.app/Contents/Resources/ltfs/lib/fuse       macFUSE's libfuse and the framework it loads, as a fallback
 #   LTFS Manager.app/Contents/Resources/macfuse             the macFUSE installer and its licence
 # Every Homebrew library is copied into the app. Nothing has to be on the Mac
 # to start the app and its LTFS programs (format, check). Mounting a tape
@@ -14,13 +14,16 @@
 # installed extension) and the copy in the app when there is none.
 # The app is signed ad hoc, not with a Developer ID.
 #
+# macFUSE does not have to be installed on the Mac that builds: the headers,
+# the library and the fallback copies are taken out of its installer package.
+#
 # usage: packaging/macos/build-macos.sh [build-dir]
 # env:   LTFS_GUI_DIST    where the .dmg goes (default: dist/)
-#        MACFUSE_DMG      macFUSE's disk image (default: the one Homebrew downloaded)
+#        MACFUSE_DMG      macFUSE's disk image (default: Homebrew's download of
+#                         the macfuse cask, fetched when it is not there yet)
 #        JOBS             parallel build jobs
 # needs: Homebrew: qtbase ninja cmake autoconf automake libtool pkg-config
-#        icu4c libxml2 ossp-uuid, and macFUSE (brew install --cask macfuse)
-#        for the FUSE headers, its library and its installer.
+#        icu4c libxml2 ossp-uuid.
 #
 # Written for the bash 3.2 that macOS ships.
 
@@ -52,11 +55,63 @@ cp "$BUILD/gui/ltfs-gui-cli" "$APP/Contents/MacOS/"
 echo "== Qt (macdeployqt)"
 "$QT/bin/macdeployqt" "$APP" -executable="$APP/Contents/MacOS/ltfs-gui-cli" > "$BUILD/macdeployqt.log" 2>&1 \
   || { cat "$BUILD/macdeployqt.log"; exit 1; }
+# The offscreen platform as well, as in the other packages: --gui-test and
+# --screenshots then work without a display (an SSH session), and this script
+# uses them to check the finished app. Its Qt references are set right with
+# the rest of the app further down.
+OFFSCREEN="$QT/share/qt/plugins/platforms/libqoffscreen.dylib"
+[ -f "$OFFSCREEN" ] || { echo "$OFFSCREEN not found" >&2; exit 1; }
+cp "$OFFSCREEN" "$APP/Contents/PlugIns/platforms/"
+chmod u+w "$APP/Contents/PlugIns/platforms/libqoffscreen.dylib"
+
+echo "== macFUSE (installer, headers, library)"
+# macFUSE's licence allows passing it on with free software (see
+# packaging/macos/macfuse-LICENSE.txt, which goes along).
+MACFUSE_DMG="${MACFUSE_DMG:-$(brew --cache --cask macfuse 2>/dev/null || true)}"
+if [ ! -f "$MACFUSE_DMG" ]; then
+  brew fetch --cask macfuse > /dev/null
+  MACFUSE_DMG="$(brew --cache --cask macfuse)"
+fi
+[ -f "$MACFUSE_DMG" ] || { echo "macFUSE's disk image was not found (set MACFUSE_DMG)" >&2; exit 1; }
+MNT="$BUILD/macfuse-image"
+hdiutil detach "$MNT" > /dev/null 2>&1 || true
+rm -rf "$MNT" && mkdir -p "$MNT"
+echo Y | hdiutil attach "$MACFUSE_DMG" -nobrowse -readonly -mountpoint "$MNT" > /dev/null
+INSTALLER="$(find "$MNT" -maxdepth 2 -name '*.pkg' | sed -n 1p)"
+if [ -z "$INSTALLER" ]; then
+  ls -la "$MNT"
+  hdiutil detach "$MNT" > /dev/null || true
+  echo "no installer package in $MACFUSE_DMG" >&2
+  exit 1
+fi
+rm -rf "$APP/Contents/Resources/macfuse" && mkdir -p "$APP/Contents/Resources/macfuse"
+MACFUSE_PKG="$APP/Contents/Resources/macfuse/Install macFUSE.pkg"
+cp -R "$INSTALLER" "$MACFUSE_PKG"
+hdiutil detach "$MNT" > /dev/null || true
+cp "$ROOT/packaging/macos/macfuse-LICENSE.txt" "$APP/Contents/Resources/macfuse/LICENSE.txt"
+# it must be the developer's signed package, as downloaded
+pkgutil --check-signature "$MACFUSE_PKG" > "$BUILD/macfuse-signature.txt" \
+  || { cat "$BUILD/macfuse-signature.txt"; echo "the macFUSE installer is not signed" >&2; exit 1; }
+sed -n 2,3p "$BUILD/macfuse-signature.txt"
+echo "installer from $(basename "$MACFUSE_DMG"): $(du -sh "$MACFUSE_PKG" | cut -f1)"
+# What the installer would put on the Mac, unpacked: usr/local (headers,
+# libfuse) and Library/Filesystems/macfuse.fs (the framework libfuse loads).
+rm -rf "$BUILD/macfuse-unpacked"
+pkgutil --expand-full "$MACFUSE_PKG" "$BUILD/macfuse-unpacked" > /dev/null
+MACFUSE_ROOT="$(find "$BUILD/macfuse-unpacked" -type d -path '*/Payload/usr/local/lib' | sed -n 1p)"
+MACFUSE_ROOT="${MACFUSE_ROOT%/usr/local/lib}"
+[ -n "$MACFUSE_ROOT" ] && [ -f "$MACFUSE_ROOT/usr/local/lib/pkgconfig/fuse.pc" ] \
+  || { echo "the macFUSE installer holds no libfuse (usr/local/lib/pkgconfig/fuse.pc)" >&2; exit 1; }
+# fuse.pc for building against the unpacked copy
+mkdir -p "$BUILD/macfuse-pkgconfig"
+sed "s#^prefix=.*#prefix=$MACFUSE_ROOT/usr/local#" "$MACFUSE_ROOT/usr/local/lib/pkgconfig/fuse.pc" > "$BUILD/macfuse-pkgconfig/fuse.pc"
 
 echo "== LTFS core"
-export PKG_CONFIG_PATH="$(brew --prefix icu4c)/lib/pkgconfig:$(brew --prefix libxml2)/lib/pkgconfig:$(brew --prefix ossp-uuid)/lib/pkgconfig:/usr/local/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
+export PKG_CONFIG_PATH="$BUILD/macfuse-pkgconfig:$(brew --prefix icu4c)/lib/pkgconfig:$(brew --prefix libxml2)/lib/pkgconfig:$(brew --prefix ossp-uuid)/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
 export PATH="$(brew --prefix icu4c)/bin:$(brew --prefix icu4c)/sbin:$(brew --prefix libtool)/libexec/gnubin:$PATH"
-JOBS="$JOBS" "$ROOT/packaging/unix/build-core.sh" "$BUILD/core" "$BUILD/core/stage"
+# The staged programs name libfuse by its place on a Mac with macFUSE and do
+# not start on a Mac without it yet: they are checked further down, in the app.
+LTFS_CORE_SKIP_CHECK=1 JOBS="$JOBS" "$ROOT/packaging/unix/build-core.sh" "$BUILD/core" "$BUILD/core/stage"
 CORE="$APP/Contents/Resources/ltfs"
 rm -rf "$CORE" && mkdir -p "$CORE"
 cp -R "$BUILD/core/stage/." "$CORE/"
@@ -152,7 +207,10 @@ echo "app: $(grep -c '|.' "$QUEUE" || true) Homebrew libraries copied"
 echo "== FUSE library"
 # The core links macFUSE's libfuse by its place on a Mac with macFUSE
 # (/usr/local/lib). It becomes an @rpath reference that is looked up there
-# first and in the app's own copy second.
+# first and in the app's own copy second. libfuse in turn loads a framework
+# from macFUSE's folder in /Library/Filesystems: the copy gets its own copy
+# of that framework beside it. (The copies are for the programs that do not
+# mount: mounting needs the installed macFUSE in any case.)
 FUSE_FALLBACK="$CORE/lib/fuse"
 SYSTEM_FUSE=""
 mkdir -p "$FUSE_FALLBACK"
@@ -163,7 +221,7 @@ for f in "$CORE"/bin/* "$CORE"/lib/ltfs/*.so "$CORE"/lib/*.dylib; do
     case "$dep" in @rpath/*) continue ;; esac
     base="$(basename "$dep")"
     if [ ! -e "$FUSE_FALLBACK/$base" ]; then
-      cp -L "$dep" "$FUSE_FALLBACK/$base"
+      cp -L "$MACFUSE_ROOT$dep" "$FUSE_FALLBACK/$base"
       chmod u+w "$FUSE_FALLBACK/$base"
       install_name_tool -id "@rpath/$base" "$FUSE_FALLBACK/$base"
       SYSTEM_FUSE="$dep"
@@ -173,9 +231,26 @@ for f in "$CORE"/bin/* "$CORE"/lib/ltfs/*.so "$CORE"/lib/*.dylib; do
   done
 done
 [ -n "$SYSTEM_FUSE" ] || { echo "no core program links libfuse" >&2; exit 1; }
-# the copy itself may only need macOS
-other="$(for f in "$FUSE_FALLBACK"/*; do otool -L "$f" | tail -n +2 | awk '{print $1}'; done \
-  | grep -vE '^(/usr/lib/|/System/|@rpath/libfuse)' || true)"
+# what the copies load from macFUSE's own folder comes along, unchanged
+for f in "$FUSE_FALLBACK"/*.dylib; do
+  for dep in $(otool -L "$f" | tail -n +2 | awk '{print $1}'); do
+    case "$dep" in
+      /Library/Filesystems/*.fs/Contents/Frameworks/*.framework/*)
+        framework="${dep%.framework/*}.framework"
+        inside="${dep#"$framework"/}"
+        name="$(basename "$framework")"
+        [ -d "$MACFUSE_ROOT$framework" ] || { echo "$framework is not in the macFUSE installer" >&2; exit 1; }
+        [ -e "$FUSE_FALLBACK/$name" ] || cp -R "$MACFUSE_ROOT$framework" "$FUSE_FALLBACK/$name"
+        install_name_tool -change "$dep" "@loader_path/$name/$inside" "$f"
+        echo "with $name"
+        ;;
+    esac
+  done
+done
+# the copies themselves may only need macOS and each other
+other="$(find "$FUSE_FALLBACK" -type f | while read -r f; do
+  if macho "$f"; then otool -L "$f" | tail -n +2 | awk '{print $1}'; fi
+done | grep -vE '^(/usr/lib/|/System/|@rpath/|@loader_path/|/Library/Filesystems/[a-z]*fuse\.fs/)' || true)"
 [ -z "$other" ] || { echo "macFUSE's libfuse needs more than macOS: $other" >&2; exit 1; }
 add_rpath() {
   otool -l "$2" | grep -A2 LC_RPATH | grep -q "path $1 " || install_name_tool -add_rpath "$1" "$2"
@@ -186,36 +261,10 @@ for f in "$CORE"/bin/*; do
 done
 cp "$ROOT/packaging/macos/macfuse-LICENSE.txt" "$FUSE_FALLBACK/LICENSE.txt"
 
-echo "== macFUSE installer"
-# macFUSE's licence allows passing it on with free software (see
-# packaging/macos/macfuse-LICENSE.txt, which goes along).
-MACFUSE_DMG="${MACFUSE_DMG:-$(brew --cache --cask macfuse 2>/dev/null || true)}"
-if [ ! -f "$MACFUSE_DMG" ]; then
-  brew fetch --cask macfuse > /dev/null
-  MACFUSE_DMG="$(brew --cache --cask macfuse)"
-fi
-[ -f "$MACFUSE_DMG" ] || { echo "macFUSE's disk image was not found (set MACFUSE_DMG)" >&2; exit 1; }
-MNT="$BUILD/macfuse-image"
-rm -rf "$MNT" && mkdir -p "$MNT"
-echo Y | hdiutil attach "$MACFUSE_DMG" -nobrowse -readonly -mountpoint "$MNT" > /dev/null
-INSTALLER="$(find "$MNT" -maxdepth 2 -name '*.pkg' | sed -n 1p)"
-if [ -z "$INSTALLER" ]; then
-  ls -la "$MNT"
-  hdiutil detach "$MNT" > /dev/null || true
-  echo "no installer package in $MACFUSE_DMG" >&2
-  exit 1
-fi
-rm -rf "$APP/Contents/Resources/macfuse" && mkdir -p "$APP/Contents/Resources/macfuse"
-cp -R "$INSTALLER" "$APP/Contents/Resources/macfuse/Install macFUSE.pkg"
-hdiutil detach "$MNT" > /dev/null || true
-cp "$ROOT/packaging/macos/macfuse-LICENSE.txt" "$APP/Contents/Resources/macfuse/LICENSE.txt"
-# it must be the developer's signed package, as downloaded
-pkgutil --check-signature "$APP/Contents/Resources/macfuse/Install macFUSE.pkg" > "$BUILD/macfuse-signature.txt" \
-  || { cat "$BUILD/macfuse-signature.txt"; echo "the macFUSE installer is not signed" >&2; exit 1; }
-sed -n 1,4p "$BUILD/macfuse-signature.txt"
-echo "installer from $(basename "$MACFUSE_DMG"): $(du -sh "$APP/Contents/Resources/macfuse/Install macFUSE.pkg" | cut -f1)"
-
 echo "== Signing (ad hoc)"
+# Finder attributes that came along from macFUSE's disk image would stop
+# codesign ("resource fork, Finder information, or similar detritus")
+xattr -cr "$APP"
 find "$CORE" -type f | while read -r f; do
   if macho "$f"; then codesign --force -s - "$f"; fi
 done
@@ -256,7 +305,7 @@ fuse_in_use() { loaded_libraries "$CORE/bin/mkltfs" --version | grep -iE "/lib(f
 check_loaded() {
   local what="$1" bad
   shift
-  bad="$(loaded_libraries "$@" | grep -vE "^(/usr/lib/|/System/|/Library/Apple/)" | grep -vF "$APP/" \
+  bad="$(loaded_libraries "$@" | grep -vE "^(/usr/lib/|/System/|/Library/Apple/|/Library/Filesystems/[a-z]*fuse\.fs/)" | grep -vF "$APP/" \
     | grep -viE "/lib(fuse|osxfuse|macfuse)[^/]*$" || true)"
   if [ -n "$bad" ]; then
     echo "$bad" | head -n 20
@@ -269,52 +318,74 @@ check_loaded "ltfs-gui-cli" "$APP/Contents/MacOS/ltfs-gui-cli" tools
 check_loaded "ltfs-gui" "$APP/Contents/MacOS/ltfs-gui" --self-test
 check_loaded "mkltfs" "$CORE/bin/mkltfs" --version
 check_loaded "ltfs" "$CORE/bin/ltfs" --version
-echo "programs load only macOS, the app and macFUSE's libfuse"
-echo "libfuse in use: $(fuse_in_use)"
-case "$(fuse_in_use)" in
-  "") echo "no libfuse was loaded" >&2; exit 1 ;;
-  "$APP"/*) echo "with macFUSE installed, its own libfuse must be the one in use" >&2; exit 1 ;;
-esac
+echo "programs load only macOS, the app and macFUSE"
 
-# The same on a Mac without macFUSE. Only where this build may put macFUSE
-# aside for a moment (a build machine: CI=true and sudo without a password).
-if [ "${CI:-}" = "true" ] && sudo -n true 2>/dev/null; then
-  echo "== Check without macFUSE"
-  FS=""
-  for d in /Library/Filesystems/macfuse.fs /Library/Filesystems/osxfuse.fs; do
-    if [ -e "$d" ]; then FS="$FS $d"; fi
-  done
-  restore_macfuse() {
-    sudo mv "$SYSTEM_FUSE.put-aside" "$SYSTEM_FUSE" 2>/dev/null || true
-    for d in $FS; do sudo mv "$d.put-aside" "$d" 2>/dev/null || true; done
-  }
-  trap restore_macfuse EXIT
-  sudo mv "$SYSTEM_FUSE" "$SYSTEM_FUSE.put-aside"
-  for d in $FS; do sudo mv "$d" "$d.put-aside"; done
+# The core on a file tape, from a clean environment
+check_core() { # label
+  local tape rc=0
+  tape="$(mktemp -d)"
+  env -i PATH=/usr/bin:/bin "$CORE/bin/mkltfs" -e file -d "$tape" -s MAC002 -n check -f > "$BUILD/mkltfs-$1.txt" 2>&1 \
+    || { cat "$BUILD/mkltfs-$1.txt"; echo "mkltfs does not work ($1)" >&2; return 1; }
+  env -i PATH=/usr/bin:/bin "$CORE/bin/ltfsck" -e file "$tape" > "$BUILD/ltfsck-$1.txt" 2>&1 || rc=$?
+  [ "$rc" -le 1 ] || { cat "$BUILD/ltfsck-$1.txt"; echo "ltfsck does not work ($1, exit $rc)" >&2; return 1; }
+  rm -rf "$tape"
+  "$CORE/bin/ltfs" --version > "$BUILD/ltfs-version-$1.txt" 2>&1 || true
+  grep -qi " version " "$BUILD/ltfs-version-$1.txt" || { cat "$BUILD/ltfs-version-$1.txt"; echo "ltfs does not start ($1)" >&2; return 1; }
+  echo "mkltfs and ltfsck work on a file tape, ltfs starts ($1)"
+}
+# What a Mac without macFUSE must show: the copy of libfuse in use, the core
+# working, and the app pointing at its macFUSE installer.
+check_without_macfuse() {
   echo "libfuse in use: $(fuse_in_use)"
   case "$(fuse_in_use)" in
     "$FUSE_FALLBACK"/*) ;;
-    *) echo "without macFUSE, the copy in the app must be the one in use" >&2; exit 1 ;;
+    *) echo "without macFUSE, the copy in the app must be the one in use" >&2; return 1 ;;
   esac
-  TAPE="$(mktemp -d)"
-  env -i PATH=/usr/bin:/bin "$CORE/bin/mkltfs" -e file -d "$TAPE" -s MAC002 -n check -f > "$BUILD/mkltfs-nofuse.txt" 2>&1 \
-    || { cat "$BUILD/mkltfs-nofuse.txt"; echo "mkltfs does not work without macFUSE" >&2; exit 1; }
-  rc=0; env -i PATH=/usr/bin:/bin "$CORE/bin/ltfsck" -e file "$TAPE" > "$BUILD/ltfsck-nofuse.txt" 2>&1 || rc=$?
-  [ "$rc" -le 1 ] || { cat "$BUILD/ltfsck-nofuse.txt"; echo "ltfsck does not work without macFUSE (exit $rc)" >&2; exit 1; }
-  rm -rf "$TAPE"
-  echo "mkltfs and ltfsck work on a file tape"
-  "$APP/Contents/MacOS/ltfs-gui-cli" tools > "$BUILD/tools-nofuse.txt" 2>&1 || true
-  cat "$BUILD/tools-nofuse.txt"
-  grep -q "^Version: LTFS" "$BUILD/tools-nofuse.txt" \
-    || { echo "the bundled ltfs does not start without macFUSE" >&2; exit 1; }
-  "$APP/Contents/MacOS/ltfs-gui" --self-test > "$BUILD/self-test-nofuse.txt" 2>&1 || true
-  grep -A2 "^Mount prerequisites" "$BUILD/self-test-nofuse.txt" || true
-  grep -q "Resources/macfuse/Install macFUSE.pkg" "$BUILD/self-test-nofuse.txt" \
-    || { echo "the app does not point at its macFUSE installer" >&2; exit 1; }
-  # the Mount tab with the Install macFUSE button, for a look at it
+  check_core without-macfuse || return 1
+  "$APP/Contents/MacOS/ltfs-gui-cli" tools > "$BUILD/tools-without-macfuse.txt" 2>&1 || true
+  grep -q "^Version: LTFS" "$BUILD/tools-without-macfuse.txt" \
+    || { cat "$BUILD/tools-without-macfuse.txt"; echo "the app cannot start the bundled ltfs without macFUSE" >&2; return 1; }
+  "$APP/Contents/MacOS/ltfs-gui" --self-test > "$BUILD/self-test-without-macfuse.txt" 2>&1 || true
+  grep -A2 "^Mount prerequisites" "$BUILD/self-test-without-macfuse.txt" || true
+  grep -q "Resources/macfuse/Install macFUSE.pkg" "$BUILD/self-test-without-macfuse.txt" \
+    || { echo "the app does not point at its macFUSE installer" >&2; return 1; }
+  # every tab, the Mount tab with the Install macFUSE button among them, for a look
   QT_QPA_PLATFORM=offscreen "$APP/Contents/MacOS/ltfs-gui" --screenshots "$BUILD/screenshots-without-macfuse" > /dev/null 2>&1 || true
-  restore_macfuse
-  trap - EXIT
+  QT_QPA_PLATFORM=offscreen "$APP/Contents/MacOS/ltfs-gui" --gui-test --out "$BUILD/gui-test-without-macfuse.txt" > /dev/null 2>&1 \
+    || { cat "$BUILD/gui-test-without-macfuse.txt"; echo "the window test fails without macFUSE" >&2; return 1; }
+  tail -n 1 "$BUILD/gui-test-without-macfuse.txt"
+}
+
+if [ -e "$SYSTEM_FUSE" ]; then
+  echo "== Check with macFUSE (installed on this Mac)"
+  echo "libfuse in use: $(fuse_in_use)"
+  case "$(fuse_in_use)" in
+    "") echo "no libfuse was loaded" >&2; exit 1 ;;
+    "$APP"/*) echo "with macFUSE installed, its own libfuse must be the one in use" >&2; exit 1 ;;
+  esac
+  check_core with-macfuse
+  # The same without macFUSE, where this build may put it aside for a moment
+  # (a build machine: CI=true and sudo without a password).
+  if [ "${CI:-}" = "true" ] && sudo -n true 2>/dev/null; then
+    echo "== Check without macFUSE (put aside)"
+    FS=""
+    for d in /Library/Filesystems/macfuse.fs /Library/Filesystems/osxfuse.fs; do
+      if [ -e "$d" ]; then FS="$FS $d"; fi
+    done
+    restore_macfuse() {
+      sudo mv "$SYSTEM_FUSE.put-aside" "$SYSTEM_FUSE" 2>/dev/null || true
+      for d in $FS; do sudo mv "$d.put-aside" "$d" 2>/dev/null || true; done
+    }
+    trap restore_macfuse EXIT
+    sudo mv "$SYSTEM_FUSE" "$SYSTEM_FUSE.put-aside"
+    for d in $FS; do sudo mv "$d" "$d.put-aside"; done
+    check_without_macfuse
+    restore_macfuse
+    trap - EXIT
+  fi
+else
+  echo "== Check without macFUSE (not installed on this Mac)"
+  check_without_macfuse
 fi
 
 echo "== Disk image"
