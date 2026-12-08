@@ -178,5 +178,13 @@ cp -R "$APP" "$IMG/"
 ln -s /Applications "$IMG/Applications"
 mkdir -p "$DIST"
 rm -f "$DIST/$NAME"
-hdiutil create -volname "LTFS Manager $VERSION" -srcfolder "$IMG" -fs HFS+ -format UDZO -ov "$DIST/$NAME" >/dev/null
+# hdiutil fails now and then with "Resource busy" on build machines: retry
+for attempt in 1 2 3 4 5; do
+  if hdiutil create -volname "LTFS Manager $VERSION" -srcfolder "$IMG" -fs HFS+ -format UDZO -ov "$DIST/$NAME" >/dev/null; then
+    break
+  fi
+  [ "$attempt" -lt 5 ] || { echo "hdiutil failed $attempt times" >&2; exit 1; }
+  echo "hdiutil failed (attempt $attempt), trying again"
+  sleep $((attempt * 5))
+done
 echo "== $DIST/$NAME"
