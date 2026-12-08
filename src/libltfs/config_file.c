@@ -120,7 +120,7 @@ static char config_dir[PATH_MAX];
 
 static const char *_config_file_default(void)
 {
-	static char path[PATH_MAX];
+	static char path[PATH_MAX + 32];
 	char exe[PATH_MAX] = "";
 	char *slash;
 	const char *env = getenv("LTFS_CONFIG_FILE");

@@ -138,7 +138,8 @@ install(TARGETS ltfs-gui
   BUNDLE DESTINATION .)
 if(UNIX AND NOT APPLE)
   install(FILES ../packaging/linux/ltfs-gui.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
-  install(FILES resources/ltfs-gui.png DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/512x512/apps)
+  install(FILES ../packaging/linux/icons/ltfs-gui-512.png DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/512x512/apps
+          RENAME ltfs-gui.png)
   # System files for packages (prefix /usr): access to tape drives for group
   # "tape" where the distribution's own udev rules do not give it, and the sg
   # driver loaded at boot. Off by default: they belong to a package, not to

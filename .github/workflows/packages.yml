@@ -63,42 +63,27 @@ jobs:
 
   appimage:
     name: Linux AppImage (${{ matrix.arch }})
-    # Built on Ubuntu 22.04: the AppImage runs on distributions with glibc 2.35 or newer.
+    # Built in Debian 12 (glibc 2.36, Qt 6.4): the AppImage runs on
+    # distributions with glibc 2.36 or newer.
     runs-on: ${{ matrix.runner }}
+    container: debian:12
     strategy:
       fail-fast: false
       matrix:
         include:
           - arch: x86_64
-            runner: ubuntu-22.04
-            qthost: linux
-            qtarch: linux_gcc_64
+            runner: ubuntu-24.04
           - arch: aarch64
-            runner: ubuntu-22.04-arm
-            qthost: linux_arm64
-            qtarch: linux_gcc_arm64
+            runner: ubuntu-24.04-arm
     steps:
       - name: Checkout
         uses: actions/checkout@v4
       - name: Install build dependencies
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends \
-            build-essential cmake ninja-build automake autoconf libtool pkg-config \
-            libfuse-dev libfuse2 libxml2-dev uuid-dev libicu-dev icu-devtools \
-            patchelf file curl libgl1-mesa-dev libegl1 libxkbcommon-dev libxkbcommon-x11-0 \
-            libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-randr0 \
-            libxcb-render-util0 libxcb-shape0 libxcb-xinerama0 libxcb-xkb1 libfontconfig1 libdbus-1-3
-      - name: Install Qt
-        uses: jurplel/install-qt-action@v4
-        with:
-          version: "6.8.3"
-          host: ${{ matrix.qthost }}
-          target: desktop
-          arch: ${{ matrix.qtarch }}
-          cache: true
+          bash packaging/linux/install-build-deps.sh --core
+          apt-get install -y -qq --no-install-recommends             qmake6 qt6-qpa-plugins patchelf file curl libfuse2             libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1             libxcb-randr0 libxcb-render-util0 libxcb-shape0 libxcb-xinerama0 libxcb-xkb1
       - name: Build, test and package
-        run: QMAKE="$QT_ROOT_DIR/bin/qmake" packaging/linux/build-appimage.sh
+        run: bash packaging/linux/build-appimage.sh
       - name: Keep the package
         uses: actions/upload-artifact@v4
         with:

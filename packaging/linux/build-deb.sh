@@ -52,8 +52,9 @@ SHLIB="$BUILD/shlibdeps"
 rm -rf "$SHLIB" && mkdir -p "$SHLIB/debian"
 printf 'Source: ltfs-gui\n\nPackage: ltfs-gui\nArchitecture: any\n' > "$SHLIB/debian/control"
 mapfile -t elves < <(find "$PKG" -type f -exec sh -c 'file -b "$1" | grep -q "^ELF"' _ {} \; -print)
-DEPENDS="$(cd "$SHLIB" && dpkg-shlibdeps -O -l"$PKG/usr/lib/ltfs-gui/lib" "${elves[@]}" 2>/dev/null \
-  | sed -n 's/^shlibs:Depends=//p')"
+# libltfs and the plugins are this package's own: no shlibs information for them
+( cd "$SHLIB" && dpkg-shlibdeps -O --ignore-missing-info -l"$PKG/usr/lib/ltfs-gui/lib" "${elves[@]}" ) > "$BUILD/shlibdeps.txt"
+DEPENDS="$(sed -n 's/^shlibs:Depends=//p' "$BUILD/shlibdeps.txt")"
 [[ -n "$DEPENDS" ]] || { echo "dpkg-shlibdeps found no dependencies" >&2; exit 1; }
 SIZE="$(du -sk "$PKG" | cut -f1)"
 mkdir -p "$PKG/DEBIAN"

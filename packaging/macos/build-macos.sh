@@ -48,77 +48,114 @@ echo "== Qt (macdeployqt)"
 
 echo "== LTFS core"
 export PKG_CONFIG_PATH="$(brew --prefix icu4c)/lib/pkgconfig:$(brew --prefix libxml2)/lib/pkgconfig:$(brew --prefix ossp-uuid)/lib/pkgconfig:/usr/local/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
-export PATH="$(brew --prefix icu4c)/bin:$(brew --prefix icu4c)/sbin:$PATH"
+export PATH="$(brew --prefix icu4c)/bin:$(brew --prefix icu4c)/sbin:$(brew --prefix libtool)/libexec/gnubin:$PATH"
 JOBS="$JOBS" "$ROOT/packaging/unix/build-core.sh" "$BUILD/core" "$BUILD/core/stage"
 CORE="$APP/Contents/Resources/ltfs"
 rm -rf "$CORE" && mkdir -p "$CORE"
 cp -R "$BUILD/core/stage/." "$CORE/"
 
-echo "== Homebrew libraries of the core"
-# Each Mach-O file of the core, and each library copied for it, gets its
-# Homebrew dependencies copied to Resources/ltfs/lib and referred to as
-# @executable_path/../lib (every one of them is loaded by a program in bin/).
-QUEUE="$BUILD/bundle-queue.txt"
-: > "$QUEUE"
-for f in "$CORE"/bin/* "$CORE"/lib/ltfs/*.so; do echo "$f|" >> "$QUEUE"; done
-for f in "$CORE"/lib/libltfs*.dylib; do [ -L "$f" ] || echo "$f|" >> "$QUEUE"; done
-
+echo "== Homebrew libraries"
+# Each Mach-O file gets its Homebrew dependencies copied next to the others
+# and referred to through @executable_path:
+#   the LTFS core (Resources/ltfs)  -> Resources/ltfs/lib, @executable_path/../lib
+#     (every core file is loaded by a program in Resources/ltfs/bin)
+#   the app (MacOS, Frameworks, PlugIns) -> Frameworks, @executable_path/../Frameworks
+#     (whatever macdeployqt left pointing at Homebrew)
+# macFUSE's libfuse stays a system library: it belongs to macFUSE's extension.
 from_brew() {
   case "$1" in
     "$BREW"/*|/usr/local/opt/*|/usr/local/Cellar/*|/opt/homebrew/*) return 0 ;;
   esac
   return 1
 }
+is_fuse() {
+  case "$(basename "$1")" in libfuse*|libosxfuse*|libmacfuse*) return 0 ;; esac
+  return 1
+}
 find_rpath_lib() {
   for d in "$BREW/lib" "$BREW"/opt/*/lib; do
-    if [ -f "$d/$1" ]; then echo "$d/$1"; return 0; fi
+    if [ -e "$d/$1" ]; then echo "$d/$1"; return 0; fi
   done
   echo ""
 }
+macho() { file -b "$1" | grep -q "Mach-O"; }
 
-i=0
-while :; do
-  i=$((i + 1))
-  line="$(sed -n "${i}p" "$QUEUE")"
-  [ -n "$line" ] || break
-  file="${line%%|*}"
-  origdir="${line#*|}"
-  self="$(otool -D "$file" 2>/dev/null | sed -n 2p)"
-  for dep in $(otool -L "$file" | tail -n +2 | awk '{print $1}'); do
-    [ "$dep" != "$self" ] || continue
-    base="$(basename "$dep")"
-    case "$base" in libfuse*|libosxfuse*|libmacfuse*) continue ;; esac
-    case "$dep" in
-      @loader_path/*) orig="$origdir/${dep#@loader_path/}" ;;
-      @rpath/*) orig="$(find_rpath_lib "${dep#@rpath/}")" ;;
-      *) orig="$dep" ;;
-    esac
-    [ -n "$orig" ] && from_brew "$orig" || continue
-    if [ ! -f "$CORE/lib/$base" ]; then
-      cp -L "$orig" "$CORE/lib/$base"
-      chmod u+w "$CORE/lib/$base"
-      install_name_tool -id "@executable_path/../lib/$base" "$CORE/lib/$base"
-      real="$(cd "$(dirname "$orig")" && pwd -P)"
-      echo "$CORE/lib/$base|$real" >> "$QUEUE"
+# bundle_deps QUEUE-FILE DEST-DIR REF-PREFIX
+bundle_deps() {
+  local queue="$1" dest="$2" ref="$3" i=0 line file origdir self dep base orig real fw
+  while :; do
+    i=$((i + 1))
+    line="$(sed -n "${i}p" "$queue")"
+    [ -n "$line" ] || break
+    file="${line%%|*}"
+    origdir="${line#*|}"
+    self="$(otool -D "$file" 2>/dev/null | sed -n 2p)"
+    if [ -n "$self" ] && from_brew "$self"; then
+      case "$self" in
+        *.framework/*) install_name_tool -id "$ref/${self#*/lib/}" "$file" ;;
+        *) install_name_tool -id "$ref/$(basename "$self")" "$file" ;;
+      esac
     fi
-    install_name_tool -change "$dep" "@executable_path/../lib/$base" "$file"
+    for dep in $(otool -L "$file" | tail -n +2 | awk '{print $1}'); do
+      [ "$dep" != "$self" ] || continue
+      is_fuse "$dep" && continue
+      case "$dep" in
+        @loader_path/*) orig="$origdir/${dep#@loader_path/}" ;;
+        @rpath/*) orig="$(find_rpath_lib "${dep#@rpath/}")" ;;
+        *) orig="$dep" ;;
+      esac
+      [ -n "$orig" ] && from_brew "$orig" || continue
+      case "$orig" in
+        *.framework/*)
+          # a Qt framework macdeployqt copied but did not re-point
+          fw="${orig#*/lib/}"
+          [ -e "$dest/$fw" ] || { echo "missing framework $fw (needed by $file)" >&2; return 1; }
+          install_name_tool -change "$dep" "$ref/$fw" "$file"
+          continue ;;
+      esac
+      base="$(basename "$dep")"
+      if [ ! -e "$dest/$base" ]; then
+        cp -L "$orig" "$dest/$base"
+        chmod u+w "$dest/$base"
+        install_name_tool -id "$ref/$base" "$dest/$base"
+        real="$(cd "$(dirname "$orig")" && pwd -P)"
+        echo "$dest/$base|$real" >> "$queue"
+      fi
+      install_name_tool -change "$dep" "$ref/$base" "$file"
+    done
   done
+}
+
+QUEUE="$BUILD/bundle-core.txt"
+: > "$QUEUE"
+for f in "$CORE"/bin/* "$CORE"/lib/ltfs/*.so "$CORE"/lib/*.dylib; do
+  [ -L "$f" ] || echo "$f|" >> "$QUEUE"
 done
-echo "$(grep -c '|.' "$QUEUE" || true) Homebrew libraries copied"
+bundle_deps "$QUEUE" "$CORE/lib" "@executable_path/../lib"
+echo "core: $(grep -c '|.' "$QUEUE" || true) Homebrew libraries copied"
+
+QUEUE="$BUILD/bundle-app.txt"
+: > "$QUEUE"
+find "$APP/Contents/MacOS" "$APP/Contents/Frameworks" "$APP/Contents/PlugIns" -type f | while read -r f; do
+  macho "$f" && echo "$f|" >> "$QUEUE"
+done
+bundle_deps "$QUEUE" "$APP/Contents/Frameworks" "@executable_path/../Frameworks"
+echo "app: $(grep -c '|.' "$QUEUE" || true) Homebrew libraries copied"
 
 echo "== Signing (ad hoc)"
 find "$CORE" -type f | while read -r f; do
-  if file -b "$f" | grep -q "Mach-O"; then codesign --force -s - "$f" 2>/dev/null; fi
+  if macho "$f"; then codesign --force -s - "$f"; fi
 done
 codesign --force --deep -s - "$APP"
 codesign --verify --deep "$APP"
 
 echo "== Check the app"
 left="$(find "$APP" -type f | while read -r f; do
-  if file -b "$f" | grep -q "Mach-O"; then
-    otool -L "$f" | tail -n +2 | awk -v f="$f" '{print f ": " $1}'
+  if macho "$f"; then
+    self="$(otool -D "$f" 2>/dev/null | sed -n 2p)"
+    otool -L "$f" | tail -n +2 | awk -v f="$f" -v s="$self" '$1 != s {print f ": " $1}'
   fi
-done | grep -E "$BREW/|/usr/local/opt/|/usr/local/Cellar/|/opt/homebrew/" || true)"
+done | grep -E "$BREW/|/usr/local/opt/|/usr/local/Cellar/|/opt/homebrew/" | grep -vE "/lib(fuse|osxfuse|macfuse)[^/]*$" || true)"
 if [ -n "$left" ]; then
   echo "$left" | head -n 20
   echo "the app still refers to Homebrew libraries" >&2
