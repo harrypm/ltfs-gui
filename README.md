@@ -9,6 +9,7 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/harrypm/ltfs-gui/releases/latest"><img alt="Release" src="https://img.shields.io/github/v/release/harrypm/ltfs-gui?filter=gui-v*&label=release"></a>
   <a href="https://github.com/harrypm/ltfs-gui/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/harrypm/ltfs-gui/actions/workflows/ci.yml/badge.svg?branch=master"></a>
   <img alt="Platforms" src="https://img.shields.io/badge/platforms-Windows%20%7C%20Linux%20%7C%20macOS-blue">
   <img alt="Qt 6" src="https://img.shields.io/badge/Qt-6.4%2B-41cd52">
@@ -49,7 +50,7 @@ Releases of LTFS Manager are tagged `gui-v<version>` on the [releases page](http
 | Linux | Built from source with the distribution's own packages: Ubuntu 24.04, Debian 12 or newer, Fedora, openSUSE, Arch ([how](docs/INSTALL.md#linux)) |
 | macOS (Intel and Apple Silicon) | Built from source; drive tools are not there yet ([how](docs/INSTALL.md#macos)) |
 
-No release has been published yet. Until then the Windows packages come from the CI artifacts or your own build: see [docs/INSTALL.md](docs/INSTALL.md#1-get-a-package). Installed copies check for updates when asked (Settings > Updates) and verify every download against its SHA-256.
+Each release has the Windows packages and their checksums. Builds newer than the latest release come from the CI artifacts or your own build: see [docs/INSTALL.md](docs/INSTALL.md#1-get-a-package). Installed copies check for updates when asked (Settings > Updates) and verify every download against its SHA-256.
 
 ## Screenshots
 

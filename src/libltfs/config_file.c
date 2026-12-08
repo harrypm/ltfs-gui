@@ -57,6 +57,11 @@
 
 #ifdef mingw_PLATFORM
 #include "arch/win/win_util.h"
+#else
+#include <limits.h>
+#if defined(__APPLE__)
+#include <mach-o/dyld.h>
+#endif
 #endif
 
 #include <stdlib.h>
@@ -101,14 +106,92 @@ int _config_file_remove_plugin(char *saveptr, struct config_file *config);
 int _config_file_parse_option(const char *line, char *saveptr, struct option_entry **out);
 
 
+#ifndef mingw_PLATFORM
+/*
+ * Relocatable core (AppImage, macOS app bundle, any folder): the core can be
+ * staged as one folder (bin/, lib/, lib/ltfs/, etc/ltfs.conf) that works
+ * wherever it is. Without a configuration file named on the command line,
+ * LTFS uses the LTFS_CONFIG_FILE environment variable, else ../etc/ltfs.conf
+ * beside the running program when that exists, else the configured path.
+ * Relative plugin and include paths in a configuration file are taken from
+ * the folder of the top-level configuration file.
+ */
+static char config_dir[PATH_MAX];
+
+static const char *_config_file_default(void)
+{
+	static char path[PATH_MAX];
+	char exe[PATH_MAX] = "";
+	char *slash;
+	const char *env = getenv("LTFS_CONFIG_FILE");
+
+	if (env && *env)
+		return env;
+	if (path[0])
+		return path;
+
+#if defined(__linux__)
+	{
+		ssize_t n = readlink("/proc/self/exe", exe, sizeof(exe) - 1);
+		exe[n > 0 ? n : 0] = '\0';
+	}
+#elif defined(__APPLE__)
+	{
+		char raw[PATH_MAX];
+		uint32_t size = sizeof(raw);
+		if (_NSGetExecutablePath(raw, &size) != 0 || ! realpath(raw, exe))
+			exe[0] = '\0';
+	}
+#endif
+	slash = strrchr(exe, '/');
+	if (slash) {
+		*slash = '\0';
+		snprintf(path, sizeof(path), "%s/../etc/ltfs.conf", exe);
+		if (access(path, R_OK) != 0)
+			path[0] = '\0';
+	}
+	if (! path[0])
+		snprintf(path, sizeof(path), "%s", LTFS_CONFIG_FILE);
+	return path;
+}
+
+/* A relative path from a configuration file, taken from config_dir. */
+static char *_config_file_path(const char *path)
+{
+	char *full = NULL;
+
+	if (path[0] == '/' || ! config_dir[0])
+		return strdup(path);
+	if (asprintf(&full, "%s/%s", config_dir, path) < 0)
+		return NULL;
+	return full;
+}
+#endif
+
 int config_file_load(const char *path, struct config_file **config)
 {
 	int ret;
 
 	CHECK_ARG_NULL(config, -LTFS_NULL_ARG);
 
+#ifdef mingw_PLATFORM
 	if (! path)
 		path = LTFS_CONFIG_FILE;
+#else
+	if (! path)
+		path = _config_file_default();
+	{
+		char resolved[PATH_MAX];
+		char *slash;
+		if (realpath(path, resolved)) {
+			slash = strrchr(resolved, '/');
+			if (slash)
+				*slash = '\0';
+			snprintf(config_dir, sizeof(config_dir), "%s", resolved[0] ? resolved : "/");
+		} else
+			config_dir[0] = '\0';
+	}
+#endif
 
 	*config = calloc(1, sizeof(struct config_file));
 	if (! (*config)) {
@@ -336,6 +419,17 @@ int _config_file_parse(const char *path, bool ignore_error, struct config_file *
 				ret = _config_file_parse_name("include", "include file", saveptr, &include_file);
 				if (ret < 0)
 					goto out;
+#ifndef mingw_PLATFORM
+				{
+					char *full = _config_file_path(include_file);
+					free(include_file);
+					include_file = full;
+					if (! include_file) {
+						ret = -LTFS_NO_MEMORY;
+						goto out;
+					}
+				}
+#endif
 				ret = _config_file_parse(include_file, false, config);
 				free(include_file);
 				include_file = NULL;
@@ -346,6 +440,17 @@ int _config_file_parse(const char *path, bool ignore_error, struct config_file *
 				ret = _config_file_parse_name("include", "include file", saveptr, &include_file);
 				if (ret < 0)
 					goto out;
+#ifndef mingw_PLATFORM
+				{
+					char *full = _config_file_path(include_file);
+					free(include_file);
+					include_file = full;
+					if (! include_file) {
+						ret = -LTFS_NO_MEMORY;
+						goto out;
+					}
+				}
+#endif
 				ret = _config_file_parse(include_file, true, config);
 				free(include_file);
 				include_file = NULL;
@@ -643,7 +748,7 @@ int _config_file_parse_plugin(char *saveptr, struct config_file *config)
 	 * whatever the current directory is */
 	library = ltfs_win_absolute_path(tok);
 #else
-	library = strdup(tok);
+	library = _config_file_path(tok);
 #endif
 	if (! library) {
 		ltfsmsg(LTFS_ERR, 10001E, "_config_file_parse_plugin: plugin path");

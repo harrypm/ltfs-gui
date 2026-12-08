@@ -1,0 +1,160 @@
+name: Packages
+# Every package of LTFS Manager, each with this repository's LTFS core inside:
+#   Windows x64        setup program + portable zip
+#   Linux              AppImage (x86_64, aarch64); .deb for Ubuntu 24.04 and Debian 13
+#   macOS              disk image (arm64, x86_64)
+# Each package is built, its tests run, and the bundled core is checked from
+# inside the package. The release workflow calls this one; pushes to a
+# release/... branch and a manual start run it on their own.
+on:
+  workflow_call:
+  workflow_dispatch:
+  push:
+    branches:
+      - "release/**"
+permissions:
+  contents: read
+jobs:
+  windows:
+    name: Windows x64 (setup program + portable zip)
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Install WinFsp (the LTFS core builds against its FUSE headers)
+        shell: pwsh
+        run: |
+          choco install winfsp -y --no-progress
+          if (-not (Test-Path "C:\Program Files (x86)\WinFsp\inc\fuse\fuse.h")) {
+            Write-Error "WinFsp's developer files (inc\fuse) were not installed"
+            exit 1
+          }
+      - name: Set up MSYS2
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            autoconf-wrapper
+            automake-wrapper
+            libtool
+            make
+            zip
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-pkgconf
+            mingw-w64-ucrt-x86_64-qt6-base
+            mingw-w64-ucrt-x86_64-icu
+            mingw-w64-ucrt-x86_64-libxml2
+            mingw-w64-ucrt-x86_64-nsis
+      - name: Build, test and package
+        run: packaging/windows/build-windows.sh
+      - name: Keep the packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: package-windows-x64
+          path: |
+            dist/*-portable.zip
+            dist/*-setup.exe
+
+  appimage:
+    name: Linux AppImage (${{ matrix.arch }})
+    # Built on Ubuntu 22.04: the AppImage runs on distributions with glibc 2.35 or newer.
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-22.04
+            qthost: linux
+            qtarch: linux_gcc_64
+          - arch: aarch64
+            runner: ubuntu-22.04-arm
+            qthost: linux_arm64
+            qtarch: linux_gcc_arm64
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends \
+            build-essential cmake ninja-build automake autoconf libtool pkg-config \
+            libfuse-dev libfuse2 libxml2-dev uuid-dev libicu-dev icu-devtools \
+            patchelf file curl libgl1-mesa-dev libegl1 libxkbcommon-dev libxkbcommon-x11-0 \
+            libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-randr0 \
+            libxcb-render-util0 libxcb-shape0 libxcb-xinerama0 libxcb-xkb1 libfontconfig1 libdbus-1-3
+      - name: Install Qt
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: "6.8.3"
+          host: ${{ matrix.qthost }}
+          target: desktop
+          arch: ${{ matrix.qtarch }}
+          cache: true
+      - name: Build, test and package
+        run: QMAKE="$QT_ROOT_DIR/bin/qmake" packaging/linux/build-appimage.sh
+      - name: Keep the package
+        uses: actions/upload-artifact@v4
+        with:
+          name: package-linux-appimage-${{ matrix.arch }}
+          path: dist/*.AppImage
+
+  deb:
+    name: Linux .deb (${{ matrix.image }})
+    runs-on: ubuntu-latest
+    container: ${{ matrix.image }}
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ["ubuntu:24.04", "debian:13"]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Install build dependencies
+        run: |
+          bash packaging/linux/install-build-deps.sh --core
+          apt-get install -y -qq --no-install-recommends dpkg-dev patchelf file
+      - name: Build, test and package
+        run: bash packaging/linux/build-deb.sh
+      - name: Install the package and check it
+        run: |
+          apt-get install -y -qq ./dist/*.deb
+          ltfs-gui-cli tools | tee tools.txt
+          grep -q "/usr/lib/ltfs-gui/bin/ltfs" tools.txt
+          tape="$(mktemp -d)"
+          /usr/lib/ltfs-gui/bin/mkltfs -e file -d "$tape" -s DEB001 -n check -f | grep -E "15024I|E "
+          QT_QPA_PLATFORM=offscreen ltfs-gui-cli self-test | head -n 20
+      - name: Keep the package
+        uses: actions/upload-artifact@v4
+        with:
+          name: package-linux-deb-${{ strategy.job-index }}
+          path: dist/*.deb
+
+  macos:
+    name: macOS (${{ matrix.os }})
+    # Intel and Apple Silicon: both are supported, neither is optional.
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15-intel, macos-latest]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Install build dependencies
+        run: |
+          brew install qtbase ninja autoconf automake libtool pkg-config icu4c libxml2 ossp-uuid
+          brew install --cask macfuse
+      - name: Build, test and package
+        run: packaging/macos/build-macos.sh
+      - name: Keep the package
+        uses: actions/upload-artifact@v4
+        with:
+          name: package-macos-${{ matrix.os }}
+          path: dist/*.dmg

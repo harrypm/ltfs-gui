@@ -20,7 +20,7 @@ Releases of LTFS Manager are on the repository's [Releases page](https://github.
 - `ltfs-gui-<version>-windows-x64-portable.zip`: the same files as a folder to unzip
 - `SHA256SUMS-windows-x64.txt`: checksums of both
 
-Until the first release is published, the same two files come from either of these:
+Builds newer than the latest release come from either of these:
 
 - **A CI build.** On GitHub: Actions > CI > the newest green run > Artifacts > `ltfs-gui-windows-x64`. You need to be signed in to GitHub; artifacts are kept for 90 days.
 - **Your own build.** See [Building](../README_LTFS_GUI.md#building): `packaging/windows/build-windows.sh` writes both files to `dist/`.

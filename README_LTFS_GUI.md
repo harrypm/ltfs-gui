@@ -9,7 +9,7 @@ The app talks to drives directly with SCSI commands (pass-through), so it needs 
 - **Windows**: the setup program or the portable zip from a release tagged `gui-v...` on the [Releases page](https://github.com/harrypm/ltfs-gui/releases). Both hold the app, the LTFS core and the WinFsp installer.
 - **Linux, macOS**: built from source.
 
-[QUICKSTART.md](QUICKSTART.md) is the short version; [docs/INSTALL.md](docs/INSTALL.md) has every step, where to get a Windows package before the first release is published, updating, uninstalling and how a release is made.
+[QUICKSTART.md](QUICKSTART.md) is the short version; [docs/INSTALL.md](docs/INSTALL.md) has every step, where to get a Windows build newer than the latest release, updating, uninstalling and how a release is made.
 
 ## Platform status
 

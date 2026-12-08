@@ -1,6 +1,7 @@
 name: Release LTFS Manager
-# Builds the Windows packages of LTFS Manager for a "gui-v<version>" tag and
-# attaches them to a DRAFT release. Nothing is public, and LTFS Manager's
+# Builds every package of LTFS Manager (Windows, Linux, macOS: see
+# packages.yml) for a "gui-v<version>" tag and attaches them, with one
+# SHA256SUMS.txt, to a DRAFT release. Nothing is public, and LTFS Manager's
 # update check sees nothing, until someone reviews the draft and publishes it.
 #
 # The LTFS core's own tags (v2.4...) do not start this.
@@ -16,75 +17,60 @@ on:
 permissions:
   contents: write
 jobs:
-  windows:
-    name: Windows x64 (portable zip + setup program)
-    runs-on: windows-latest
+  check:
+    name: The tag is this source's version
+    runs-on: ubuntu-latest
     env:
       TAG: ${{ inputs.tag || github.ref_name }}
-    defaults:
-      run:
-        shell: msys2 {0}
     steps:
       - name: Checkout the tag
         uses: actions/checkout@v4
         with:
           ref: ${{ inputs.tag || github.ref }}
-      - name: Install WinFsp (the LTFS core builds against its FUSE headers)
-        shell: pwsh
-        run: |
-          choco install winfsp -y --no-progress
-          if (-not (Test-Path "C:\Program Files (x86)\WinFsp\inc\fuse\fuse.h")) {
-            Write-Error "WinFsp's developer files (inc\fuse) were not installed"
-            exit 1
-          }
-      - name: Set up MSYS2
-        uses: msys2/setup-msys2@v2
-        with:
-          msystem: UCRT64
-          update: true
-          install: >-
-            autoconf-wrapper
-            automake-wrapper
-            libtool
-            make
-            zip
-            mingw-w64-ucrt-x86_64-gcc
-            mingw-w64-ucrt-x86_64-cmake
-            mingw-w64-ucrt-x86_64-ninja
-            mingw-w64-ucrt-x86_64-pkgconf
-            mingw-w64-ucrt-x86_64-qt6-base
-            mingw-w64-ucrt-x86_64-icu
-            mingw-w64-ucrt-x86_64-libxml2
-            mingw-w64-ucrt-x86_64-nsis
-      - name: The tag is this source's version
+      - name: Compare the tag with gui/VERSION
         run: |
           version="$(head -n 1 gui/VERSION | tr -d '[:space:]')"
           if [ "$TAG" != "gui-v$version" ]; then
             echo "Tag $TAG does not match gui/VERSION ($version)" >&2
             exit 1
           fi
-          echo "VERSION=$version" >> "$GITHUB_ENV"
-      - name: Build, test and package
-        run: packaging/windows/build-windows.sh
-      - name: Keep the packages with the run
-        uses: actions/upload-artifact@v4
-        with:
-          name: ltfs-gui-windows-x64
-          path: |
-            dist/*-portable.zip
-            dist/*-setup.exe
-            dist/SHA256SUMS-windows-x64.txt
-      - name: Draft release
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          notes="Windows x64: the setup program, or the portable zip (unzip and run). Both hold LTFS Manager, the LTFS core and the WinFsp installer.
 
-          SHA-256 of the files: SHA256SUMS-windows-x64.txt (LTFS Manager's own updater checks its download against GitHub's digest of the file)."
+  packages:
+    needs: check
+    uses: ./.github/workflows/packages.yml
+
+  release:
+    name: Draft release
+    needs: packages
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Collect the packages
+        uses: actions/download-artifact@v4
+        with:
+          pattern: package-*
+          path: release
+          merge-multiple: true
+      - name: Checksums
+        working-directory: release
+        run: |
+          sha256sum * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+      - name: Draft release
+        run: |
+          version="${TAG#gui-v}"
+          notes="LTFS Manager $version with its LTFS core, for Windows, Linux and macOS.
+
+          - Windows x64: the setup program, or the portable zip.
+          - Linux: the AppImage (x86_64 or aarch64, any distribution with glibc 2.35 or newer), or the .deb for Ubuntu 24.04 / Debian 13.
+          - macOS: the disk image for Apple Silicon (arm64) or Intel (x86_64). Mounting needs macFUSE.
+
+          SHA-256 of every file: SHA256SUMS.txt (LTFS Manager's own updater checks its download against GitHub's digest of the file)."
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" dist/*-portable.zip dist/*-setup.exe dist/SHA256SUMS-windows-x64.txt --clobber
+            gh release upload "$TAG" release/* --clobber
           else
-            gh release create "$TAG" dist/*-portable.zip dist/*-setup.exe dist/SHA256SUMS-windows-x64.txt \
-              --draft --verify-tag --title "LTFS Manager $VERSION" --notes "$notes"
+            gh release create "$TAG" release/* --draft --verify-tag --title "LTFS Manager $version" --notes "$notes"
           fi
