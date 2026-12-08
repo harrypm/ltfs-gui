@@ -19,12 +19,12 @@ VERSION="$(head -n 1 "$ROOT/gui/VERSION" | tr -d '[:space:]')"
 BUILD="${1:-$ROOT/build/deb}"
 DIST="${LTFS_GUI_DIST:-$ROOT/dist}"
 JOBS="${JOBS:-$(nproc)}"
-. /etc/os-release
+OS_ID="$(. /etc/os-release && echo "$ID")"; OS_VERSION="$(. /etc/os-release && echo "$VERSION_ID")"; OS_NAME="$(. /etc/os-release && echo "$PRETTY_NAME")"
 ARCH="$(dpkg --print-architecture)"
-NAME="ltfs-gui-${VERSION}-${ID}-${VERSION_ID}-${ARCH}.deb"
+NAME="ltfs-gui-${VERSION}-${OS_ID}-${OS_VERSION}-${ARCH}.deb"
 PKG="$BUILD/pkg"
 
-echo "== Building LTFS Manager $VERSION for $PRETTY_NAME ($ARCH)"
+echo "== Building LTFS Manager $VERSION for $OS_NAME ($ARCH)"
 cmake -S "$ROOT/gui" -B "$BUILD/gui" -G Ninja -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_INSTALL_PREFIX=/usr -DLTFS_GUI_INSTALL_SYSTEM_FILES=ON >/dev/null
 cmake --build "$BUILD/gui" -j"$JOBS"
@@ -48,6 +48,7 @@ echo "== Package"
 mkdir -p "$PKG/usr/share/doc/ltfs-gui"
 cp "$ROOT/LICENSE" "$PKG/usr/share/doc/ltfs-gui/copyright"
 # dpkg-shlibdeps wants a source package around it
+mkdir -p "$PKG/DEBIAN"   # dpkg-shlibdeps resolves $ORIGIN from it
 SHLIB="$BUILD/shlibdeps"
 rm -rf "$SHLIB" && mkdir -p "$SHLIB/debian"
 printf 'Source: ltfs-gui\n\nPackage: ltfs-gui\nArchitecture: any\n' > "$SHLIB/debian/control"
@@ -57,7 +58,6 @@ mapfile -t elves < <(find "$PKG" -type f -exec sh -c 'file -b "$1" | grep -q "^E
 DEPENDS="$(sed -n 's/^shlibs:Depends=//p' "$BUILD/shlibdeps.txt")"
 [[ -n "$DEPENDS" ]] || { echo "dpkg-shlibdeps found no dependencies" >&2; exit 1; }
 SIZE="$(du -sk "$PKG" | cut -f1)"
-mkdir -p "$PKG/DEBIAN"
 cat > "$PKG/DEBIAN/control" <<EOF
 Package: ltfs-gui
 Version: ${VERSION}
