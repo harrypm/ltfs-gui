@@ -1,11 +1,67 @@
-[![BSD License](http://img.shields.io/badge/license-BSD-blue.svg?style=flat)](LICENSE)
+<p align="center">
+  <img src="gui/resources/ltfs-gui.png" alt="LTFS Manager" width="110">
+</p>
 
-# LTFS and LTFS Manager
+<h1 align="center">LTFS Manager</h1>
+
+<p align="center">
+  LTO tape drives and LTFS tapes on Windows, Linux and macOS: mount a tape as a drive or folder, copy files on and off it safely, and look after the drive and the cartridge.
+</p>
+
+<p align="center">
+  <a href="https://github.com/harrypm/ltfs-gui/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/harrypm/ltfs-gui/actions/workflows/ci.yml/badge.svg?branch=master"></a>
+  <img alt="Platforms" src="https://img.shields.io/badge/platforms-Windows%20%7C%20Linux%20%7C%20macOS-blue">
+  <img alt="Qt 6" src="https://img.shields.io/badge/Qt-6.4%2B-41cd52">
+  <a href="LICENSE"><img alt="License: BSD" src="https://img.shields.io/badge/license-BSD-blue.svg"></a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/harrypm/ltfs-gui/releases"><b>Download</b></a> ·
+  <a href="QUICKSTART.md">Quick start</a> ·
+  <a href="docs/INSTALL.md">Install</a> ·
+  <a href="README_LTFS_GUI.md">User guide</a> ·
+  <a href="docs/PLATFORMS.md">Platforms</a> ·
+  <a href="README_LTFS_GUI.md#building">Building</a>
+</p>
+
+<p align="center">
+  <img src="docs/images/ltfs-manager-browser.png" alt="LTFS Manager on Windows: the Browser tab, a project folder on the computer side and the same files on a mounted LTFS tape, with the tape-safe copier below" width="900">
+</p>
+
+---
+
+## Summary
 
 This repository holds two things:
 
-- **The LTFS core** (`ltfs`, `mkltfs`, `ltfsck`): a fork of the reference implementation at [LinearTapeFileSystem/ltfs](https://github.com/LinearTapeFileSystem/ltfs). Added here: a Windows build (MinGW-w64, mounted through WinFsp, with a Windows SCSI tape backend), and fixes found on the way.
-- **LTFS Manager** (`gui/`): a Qt 6 desktop app and command line for LTO drives and LTFS tapes on Windows, Linux and macOS. It mounts, formats and checks tapes with the core above, copies files on and off tape safely, and talks to the drive directly for status, cartridge memory, encryption and diagnostics.
+- **LTFS Manager** (`gui/`): a Qt 6 desktop app and command line (`ltfs-gui-cli`) for LTO drives and LTFS tapes. It mounts, formats and checks tapes, copies files on and off them one at a time with verification and per-file seek and transfer times, and talks to the drive directly for status, cartridge memory (MAM), hardware encryption, compression and diagnostics.
+- **The LTFS core** (`ltfs`, `mkltfs`, `ltfsck`): a fork of the reference implementation at [LinearTapeFileSystem/ltfs](https://github.com/LinearTapeFileSystem/ltfs), with a Windows build added (MinGW-w64, mounted through [WinFsp](https://github.com/winfsp/winfsp), with a Windows SCSI tape backend) and the fixes found on the way. LTFS Manager carries it in its Windows packages.
+
+On Windows a tape becomes a drive letter (`T:` by default) that stays mounted when the window closes, and an optional tray agent keeps the drive in Explorer with its state and mounts a cartridge when it is loaded, also after a restart.
+
+## Download
+
+Releases of LTFS Manager are tagged `gui-v<version>` on the [releases page](https://github.com/harrypm/ltfs-gui/releases). The tags starting with `v2.` come from the LTFS core's history and have no LTFS Manager packages.
+
+| System | Package |
+|---|---|
+| Windows 10 / 11, x64 | Setup program `ltfs-gui-<version>-windows-x64-setup.exe`, or the portable `...-portable.zip`. Both hold the app, the LTFS core and the WinFsp installer. |
+| Linux | Built from source with the distribution's own packages: Ubuntu 24.04, Debian 12 or newer, Fedora, openSUSE, Arch ([how](docs/INSTALL.md#linux)) |
+| macOS (Intel and Apple Silicon) | Built from source; drive tools are not there yet ([how](docs/INSTALL.md#macos)) |
+
+No release has been published yet. Until then the Windows packages come from the CI artifacts or your own build: see [docs/INSTALL.md](docs/INSTALL.md#1-get-a-package). Installed copies check for updates when asked (Settings > Updates) and verify every download against its SHA-256.
+
+## Screenshots
+
+| | |
+|:---:|:---:|
+| <img src="docs/images/ltfs-manager-mount.png" alt="Mount/Unmount tab" width="440"><br>**Mount/Unmount**: drive letter or folder, when the index is written, read-only; mounted tapes stay mounted | <img src="docs/images/ltfs-manager-encryption.png" alt="Encryption tab" width="440"><br>**Encryption**: LTO hardware encryption (AES-256-GCM), keys, modes and the matching LTFS options |
+| <img src="docs/images/ltfs-manager-format.png" alt="Format and Check tab" width="440"><br>**Format & Check**: `mkltfs`, unformat, `ltfsck` check, deep recovery and rollback | <img src="docs/images/ltfs-manager-mam.png" alt="MAM tab" width="440"><br>**MAM**: read and write cartridge memory attributes, summaries and reports |
+| <img src="docs/images/ltfs-manager-diagnostics.png" alt="Diagnostics tab" width="440"><br>**Diagnostics**: drive and tape status, log pages, error counters, seek and read/write tests | <img src="docs/images/ltfs-manager-settings.png" alt="Settings tab" width="440"><br>**Settings**: theme, LTFS core folder, Administrator rights, the Explorer agent, updates |
+
+The pictures show the Windows build in its dark theme, with a simulated tape (LTFS's file backend) mounted at `X:` as demo content. They are made with `ltfs-gui --screenshots <folder>`, which saves every tab in the light and the dark theme.
+
+## Documentation
 
 | To | Read |
 |---|---|
@@ -14,8 +70,6 @@ This repository holds two things:
 | see what LTFS Manager does, its command line, how to build it | [README_LTFS_GUI.md](README_LTFS_GUI.md) |
 | see what works on your system and what was tested | [docs/PLATFORMS.md](docs/PLATFORMS.md) |
 | use or build the LTFS core by itself | the rest of this file |
-
-Releases of LTFS Manager are tagged `gui-v<version>`. The tags starting with `v2.` come from the LTFS core's history.
 
 The rest of this file is the LTFS core's README from upstream, corrected where this fork differs.
 
