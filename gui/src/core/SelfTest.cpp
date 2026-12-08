@@ -6,6 +6,7 @@
 #include "core/Updater.h"
 
 #include <QFileInfo>
+#include <QSslSocket>
 #include <QTextStream>
 
 namespace ltfsgui {
@@ -46,6 +47,12 @@ QString selfTestReport(const QString &toolsDir)
     out << "Mount prerequisites: " << (problems.isEmpty() ? QStringLiteral("ok") : QStringLiteral("missing")) << "\n";
     for (const QString &p : problems)
         out << "  " << p << "\n";
+    // TLS for the update check: the system's library, or the copy a package carries
+    platform::useBundledTlsIfNeeded();
+    out << "TLS: " << (QSslSocket::supportsSsl() ? QSslSocket::sslLibraryVersionString() : QStringLiteral("not available")) << "\n";
+#if defined(Q_OS_LINUX)
+    out << "CA certificates: " << platform::caCertificatesSource() << "\n";
+#endif
     // decides what an update is (no network here: "update check" asks GitHub)
     out << "This copy: " << update::installKindText(update::installKind()) << " (" << update::cpuArchitecture() << ")\n";
     out.flush();

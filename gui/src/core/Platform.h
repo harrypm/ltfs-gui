@@ -26,4 +26,21 @@ QString winFspInstallDir();
 inline constexpr const char *kWinFspNotice = "WinFsp - Windows File System Proxy, Copyright (C) Bill Zissimopoulos";
 inline constexpr const char *kWinFspUrl = "https://github.com/winfsp/winfsp";
 
+// macOS: the macFUSE installer that comes inside the app
+// (Contents/Resources/macfuse). Empty when there is none, and on other
+// systems.
+QString bundledMacFuseInstaller();
+inline constexpr const char *kMacFuseUrl = "https://macfuse.github.io";
+
+// Linux packages that carry their own libraries (the AppImage), for the
+// update check on a bare system: when the system has no OpenSSL (3 or
+// newer), load the copy in <program folder>/../lib/openssl; when it has no
+// CA certificates, use <program folder>/../share/ltfs-gui/ca-certificates.crt.
+// The system's own are preferred, because they get security updates. Does
+// nothing on other systems.
+void useBundledTlsIfNeeded();
+// Linux: where the CA certificates for TLS come from, for the self-test:
+// "system", "this package's copy" or "none".
+QString caCertificatesSource();
+
 } // namespace ltfsgui::platform

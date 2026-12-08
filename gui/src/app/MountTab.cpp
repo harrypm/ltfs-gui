@@ -19,6 +19,7 @@
 #include <QFileInfo>
 #include <QFormLayout>
 #include <QGroupBox>
+#include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QJsonObject>
@@ -128,6 +129,26 @@ MountTab::MountTab(const AppContext &ctx, QWidget *parent)
 
     m_toolsNote = makeWarningLabel(QString());
     form->addRow(m_toolsNote);
+#ifdef Q_OS_MACOS
+    // macFUSE's installer comes inside the app: offered while macFUSE is missing
+    m_installFuse = new QPushButton(QStringLiteral("Install macFUSE..."));
+    m_installFuse->setToolTip(QStringLiteral("Opens the macFUSE installer that comes with LTFS Manager."));
+    m_installFuse->hide();
+    connect(m_installFuse, &QPushButton::clicked, this, [this] {
+        const QString installer = platform::bundledMacFuseInstaller();
+        if (installer.isEmpty() || !QDesktopServices::openUrl(QUrl::fromLocalFile(installer)))
+            QMessageBox::warning(this, QStringLiteral("Install macFUSE"),
+                                 QStringLiteral("The macFUSE installer could not be opened. Download it from %1.")
+                                     .arg(QLatin1String(platform::kMacFuseUrl)));
+    });
+    form->addRow(QString(), m_installFuse);
+#endif
+    // What was missing (macFUSE, the FUSE helper) may get installed while the
+    // app is open: look again when the app comes back to the front.
+    connect(qGuiApp, &QGuiApplication::applicationStateChanged, this, [this](Qt::ApplicationState state) {
+        if (state == Qt::ApplicationActive && !m_toolsNote->isHidden())
+            updateToolsState();
+    });
     m_mountButton = new QPushButton(QStringLiteral("Mount Tape"));
     m_mountButton->setDefault(true);
     form->addRow(QString(), m_mountButton);
@@ -211,6 +232,8 @@ void MountTab::updateToolsState()
     const LtfsTools tools = locateTools();
     // what the system itself lacks to mount (WinFsp, macFUSE, FUSE 2 helper)
     const QStringList problems = mountPrerequisiteProblems();
+    if (m_installFuse)
+        m_installFuse->setVisible(!problems.isEmpty() && !platform::bundledMacFuseInstaller().isEmpty());
     if (tools.hasLtfs() && problems.isEmpty()) {
         m_toolsNote->setText(QString());
         m_toolsNote->hide();

@@ -57,6 +57,7 @@ private:
     QPushButton *m_mountButton = nullptr;
     QPushButton *m_unmountButton = nullptr;
     QLabel *m_toolsNote = nullptr;
+    QPushButton *m_installFuse = nullptr; // macOS: opens the macFUSE installer inside the app
     QLabel *m_letterNote = nullptr;
     QPushButton *m_letterButton = nullptr;
     static QString ourDriveIcon();

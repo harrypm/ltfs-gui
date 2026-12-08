@@ -14,6 +14,8 @@
 #include <QDir>
 #include <QEventLoop>
 #include <QFile>
+#include <QFont>
+#include <QFontDatabase>
 #include <QRegularExpression>
 #include <QSettings>
 #include <QTabWidget>
@@ -153,6 +155,33 @@ bool selectTab(QTabWidget *tabs, const QString &spec)
     return false;
 }
 
+#if defined(Q_OS_LINUX)
+// A system without a single font (a minimal installation reached over SSH)
+// would show a window without text. Packages that carry fonts (the AppImage,
+// in <program folder>/../share/ltfs-gui/fonts) use those then.
+void useBundledFontsIfNeeded()
+{
+    // Qt lists these three stand-ins even when the system has no font at all
+    QStringList families = QFontDatabase::families();
+    for (const char *standIn : {"Serif", "Sans Serif", "Monospace"})
+        families.removeAll(QLatin1String(standIn));
+    if (!families.isEmpty())
+        return;
+    const QDir dir(QCoreApplication::applicationDirPath() + QStringLiteral("/../share/ltfs-gui/fonts"));
+    QString family;
+    for (const QString &file : dir.entryList({QStringLiteral("*.ttf")}, QDir::Files, QDir::Name)) {
+        const int id = QFontDatabase::addApplicationFont(dir.absoluteFilePath(file));
+        if (id >= 0 && family.isEmpty() && !file.contains(QLatin1String("Mono")))
+            family = QFontDatabase::applicationFontFamilies(id).value(0);
+    }
+    if (!family.isEmpty()) {
+        QFont font = QApplication::font();
+        font.setFamily(family);
+        QApplication::setFont(font);
+    }
+}
+#endif
+
 } // namespace
 
 int main(int argc, char *argv[])
@@ -186,6 +215,9 @@ int main(int argc, char *argv[])
     QApplication::setApplicationDisplayName(QStringLiteral("LTFS Manager"));
     QApplication::setApplicationVersion(QStringLiteral(LTFS_GUI_VERSION));
     QApplication::setWindowIcon(QIcon(QStringLiteral(":/ltfs-gui.png")));
+#if defined(Q_OS_LINUX)
+    useBundledFontsIfNeeded();
+#endif
 
     QCommandLineParser parser;
     parser.setApplicationDescription(QStringLiteral(

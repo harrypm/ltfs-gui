@@ -26,7 +26,7 @@ sudo modprobe sg
 sudo usermod -aG tape "$USER"    # then log out and in
 ```
 
-**macOS**: the disk image for Apple Silicon or Intel; install macFUSE to mount. The drive tools are not there yet on macOS. See [docs/INSTALL.md](docs/INSTALL.md#macos).
+**macOS**: the disk image for Apple Silicon or Intel; to mount, install macFUSE with **Install macFUSE** on the Mount tab (the installer is inside the app). The drive tools are not there yet on macOS. See [docs/INSTALL.md](docs/INSTALL.md#macos).
 
 ## 2. Check that everything is found
 

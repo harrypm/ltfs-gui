@@ -626,6 +626,7 @@ Updater::Updater(QObject *parent)
     : QObject(parent)
     , m_net(new QNetworkAccessManager(this))
 {
+    platform::useBundledTlsIfNeeded();
 }
 
 Updater::~Updater()

@@ -252,6 +252,7 @@ int runGuiTest(MainWindow &window, DriveModel &drives, JobRunner &jobs, const Gu
         t.pump(100);
         QStringList clipped, measured;
         int checkedLabels = 0;
+        int tallestLabel = 0;
         for (QTabBar *bar : window.findChildren<QTabBar *>()) {
             if (!bar->isVisible())
                 continue;
@@ -273,6 +274,7 @@ int runGuiTest(MainWindow &window, DriveModel &drives, JobRunner &jobs, const Gu
                 const int inTab = inkHeight(image, r);
                 const int free = inkHeight(renderText(label, bar->font()), QRect(QPoint(0, 0), renderText(label, bar->font()).size()));
                 ++checkedLabels;
+                tallestLabel = qMax(tallestLabel, free);
                 measured << QStringLiteral("%1 %2/%3").arg(label).arg(inTab).arg(free);
                 if (inTab < free) // exact: the original bug clipped one pixel row
                     clipped << QStringLiteral("'%1' %2 of %3 px").arg(label).arg(inTab).arg(free);
@@ -287,6 +289,12 @@ int runGuiTest(MainWindow &window, DriveModel &drives, JobRunner &jobs, const Gu
         t.check(clipped.isEmpty() && checkedLabels > 0, QStringLiteral("tab labels are drawn in full (no clipped g/y/p)"),
                 clipped.isEmpty() ? QStringLiteral("%1 labels checked (ink px in tab/free: %2)").arg(checkedLabels).arg(measured.join(QStringLiteral(", ")))
                                   : clipped.join(QStringLiteral("; ")));
+        // Without any font Qt draws nothing, or the same empty box for every
+        // character, which the comparison above cannot see: two different
+        // letters must come out as different pictures.
+        const bool letters = renderText(QStringLiteral("AAAA"), tabs->font()) != renderText(QStringLiteral("BBBB"), tabs->font());
+        t.check(tallestLabel > 0 && letters, QStringLiteral("text is drawn with a real font (not empty boxes)"),
+                QStringLiteral("tallest label: %1 px, A and B %2").arg(tallestLabel).arg(letters ? QStringLiteral("differ") : QStringLiteral("look the same")));
     }
 
     // --- themes and rendering ---------------------------------------------

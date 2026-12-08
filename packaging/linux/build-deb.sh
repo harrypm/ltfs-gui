@@ -64,8 +64,8 @@ Version: ${VERSION}
 Architecture: ${ARCH}
 Maintainer: harrypm <https://github.com/harrypm/ltfs-gui>
 Installed-Size: ${SIZE}
-Depends: ${DEPENDS}
-Recommends: fuse3 | fuse
+Depends: ${DEPENDS}, fuse3 | fuse
+Recommends: ca-certificates
 Section: admin
 Priority: optional
 Homepage: https://github.com/harrypm/ltfs-gui

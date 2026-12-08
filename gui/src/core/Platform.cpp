@@ -2,7 +2,13 @@
 
 #include <QCoreApplication>
 #include <QDir>
+#include <QFile>
+#include <QLibrary>
+#include <QRegularExpression>
 #include <QSettings>
+#include <QSslCertificate>
+#include <QSslConfiguration>
+#include <QSslSocket>
 #include <QSysInfo>
 
 #ifdef Q_OS_WIN
@@ -84,6 +90,90 @@ QString winFspInstallDir()
     }
 #endif
     return QString();
+}
+
+QString bundledMacFuseInstaller()
+{
+#if defined(Q_OS_MACOS)
+    const QDir dir(QCoreApplication::applicationDirPath() + QStringLiteral("/../Resources/macfuse"));
+    const QStringList found = dir.entryList({QStringLiteral("*.pkg")}, QDir::Files | QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name);
+    if (!found.isEmpty())
+        return QDir::cleanPath(dir.absoluteFilePath(found.first()));
+#endif
+    return QString();
+}
+
+#if defined(Q_OS_LINUX)
+namespace {
+
+bool g_bundledCaCertificates = false;
+
+// A system library folder holds an OpenSSL 3 or newer (libssl.so.3,
+// libssl.so.4 ...): Qt finds and uses it on its own.
+bool systemHasOpenSsl()
+{
+    QStringList dirs = {QStringLiteral("/lib64"), QStringLiteral("/usr/lib64"), QStringLiteral("/lib"), QStringLiteral("/usr/lib"),
+                        QStringLiteral("/usr/local/lib64"), QStringLiteral("/usr/local/lib")};
+    for (const char *parent : {"/lib", "/usr/lib"}) { // Debian's multiarch folders
+        for (const QString &sub : QDir(QLatin1String(parent)).entryList({QStringLiteral("*-linux-gnu*")}, QDir::Dirs))
+            dirs << QLatin1String(parent) + QLatin1Char('/') + sub;
+    }
+    static const QRegularExpression name(QStringLiteral("^libssl\\.so\\.(\\d+)(\\.\\d+)*$"));
+    for (const QString &dir : std::as_const(dirs)) {
+        for (const QString &file : QDir(dir).entryList({QStringLiteral("libssl.so.*")}, QDir::Files)) {
+            const QRegularExpressionMatch m = name.match(file);
+            if (m.hasMatch() && m.captured(1).toInt() >= 3)
+                return true;
+        }
+    }
+    return false;
+}
+
+} // namespace
+#endif
+
+void useBundledTlsIfNeeded()
+{
+#if defined(Q_OS_LINUX)
+    static bool done = false;
+    if (done)
+        return;
+    done = true;
+    const QString base = QCoreApplication::applicationDirPath();
+    // Qt opens OpenSSL by name the first time TLS is used; a library that is
+    // already loaded as libssl.so.3 is the one it gets then.
+    if (!systemHasOpenSsl()) {
+        const QDir dir(base + QStringLiteral("/../lib/openssl"));
+        for (const char *name : {"libcrypto.so.3", "libssl.so.3"}) {
+            if (dir.exists(QLatin1String(name)))
+                QLibrary(QDir::cleanPath(dir.absoluteFilePath(QLatin1String(name)))).load();
+        }
+    }
+    // CA certificates: the package's copy only where the system has none
+    QFile bundle(base + QStringLiteral("/../share/ltfs-gui/ca-certificates.crt"));
+    if (bundle.exists() && QSslSocket::supportsSsl() && QSslConfiguration::systemCaCertificates().isEmpty()
+        && bundle.open(QIODevice::ReadOnly)) {
+        const QList<QSslCertificate> certificates = QSslCertificate::fromData(bundle.readAll(), QSsl::Pem);
+        if (!certificates.isEmpty()) {
+            QSslConfiguration config = QSslConfiguration::defaultConfiguration();
+            config.setCaCertificates(certificates);
+            QSslConfiguration::setDefaultConfiguration(config);
+            g_bundledCaCertificates = true;
+        }
+    }
+#endif
+}
+
+QString caCertificatesSource()
+{
+#if defined(Q_OS_LINUX)
+    useBundledTlsIfNeeded();
+    if (g_bundledCaCertificates)
+        return QStringLiteral("this package's copy");
+    if (!QSslSocket::supportsSsl() || QSslConfiguration::systemCaCertificates().isEmpty())
+        return QStringLiteral("none");
+#endif
+    return QStringLiteral("system");
 }
 
 QString describeSystem()

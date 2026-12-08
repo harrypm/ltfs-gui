@@ -4,7 +4,9 @@ name: Packages
 #   Linux              AppImage (x86_64, aarch64); .deb for Ubuntu 24.04 and Debian 13
 #   macOS              disk image (arm64, x86_64)
 # Each package is built, its tests run, and the bundled core is checked from
-# inside the package. The release workflow calls this one; pushes to a
+# inside the package. Then the Linux packages are run on bare systems (no
+# X11, no fonts, no FUSE), and the macOS app with macFUSE put aside: nothing
+# they need may be missing. The release workflow calls this one; pushes to a
 # release/... branch and a manual start run it on their own.
 on:
   workflow_call:
@@ -81,7 +83,7 @@ jobs:
       - name: Install build dependencies
         run: |
           bash packaging/linux/install-build-deps.sh --core
-          apt-get install -y -qq --no-install-recommends             qmake6 qt6-qpa-plugins patchelf file curl libfuse2             libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1             libxcb-randr0 libxcb-render-util0 libxcb-shape0 libxcb-xinerama0 libxcb-xkb1
+          apt-get install -y -qq --no-install-recommends             qmake6 qt6-qpa-plugins patchelf file curl libfuse2 libssl3 fonts-dejavu-core ca-certificates             libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1             libxcb-randr0 libxcb-render-util0 libxcb-shape0 libxcb-xinerama0 libxcb-xkb1
       - name: Build, test and package
         run: bash packaging/linux/build-appimage.sh
       - name: Keep the package
@@ -89,6 +91,54 @@ jobs:
         with:
           name: package-linux-appimage-${{ matrix.arch }}
           path: dist/*.AppImage
+
+  appimage-bare:
+    name: AppImage on a bare ${{ matrix.image }} (${{ matrix.arch }})
+    # The finished AppImage on systems as they come: no X11 libraries, no
+    # fontconfig, no fonts, no FUSE. Every library must be found, the LTFS
+    # core must work and the window must draw its text. One system also opens
+    # the window on a real X server (Xvfb), one runs without the system's
+    # OpenSSL.
+    needs: appimage
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { image: "debian:12", arch: x86_64, runner: ubuntu-24.04, extra: "" }
+          - { image: "ubuntu:24.04", arch: x86_64, runner: ubuntu-24.04, extra: xvfb }
+          - { image: "fedora:latest", arch: x86_64, runner: ubuntu-24.04, extra: "" }
+          - { image: "opensuse/tumbleweed:latest", arch: x86_64, runner: ubuntu-24.04, extra: "" }
+          - { image: "archlinux:latest", arch: x86_64, runner: ubuntu-24.04, extra: "" }
+          - { image: "debian:13", arch: x86_64, runner: ubuntu-24.04, extra: no-openssl }
+          - { image: "debian:12", arch: aarch64, runner: ubuntu-24.04-arm, extra: "" }
+          - { image: "fedora:latest", arch: aarch64, runner: ubuntu-24.04-arm, extra: "" }
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Fetch the AppImage
+        uses: actions/download-artifact@v4
+        with:
+          name: package-linux-appimage-${{ matrix.arch }}
+          path: dist
+      - name: Run the AppImage in the bare system
+        run: |
+          flag=""
+          prepare="true"
+          if [ "${{ matrix.extra }}" = "no-openssl" ]; then flag="--without-system-openssl"; fi
+          # an X server to open the window on, and nothing else
+          if [ "${{ matrix.extra }}" = "xvfb" ]; then
+            prepare="apt-get update -qq && apt-get install -y -qq --no-install-recommends xvfb xauth > /dev/null"
+          fi
+          mkdir -p check-out
+          docker run --rm -v "$PWD:/work" -w /work -e LTFS_GUI_CHECK_OUT=/work/check-out "${{ matrix.image }}" \
+            sh -c "$prepare && sh packaging/linux/check-appimage.sh dist/*.AppImage $flag"
+      - name: Keep the reports and screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: check-appimage-${{ strategy.job-index }}
+          path: check-out
 
   deb:
     name: Linux .deb (${{ matrix.image }})
@@ -109,12 +159,15 @@ jobs:
         run: bash packaging/linux/build-deb.sh
       - name: Install the package and check it
         run: |
-          apt-get install -y -qq ./dist/*.deb
+          # without recommended packages: the package's own dependencies must be enough
+          apt-get install -y -qq --no-install-recommends ./dist/*.deb
+          command -v fusermount
           ltfs-gui-cli tools | tee tools.txt
           grep -q "/usr/lib/ltfs-gui/bin/ltfs" tools.txt
           tape="$(mktemp -d)"
           /usr/lib/ltfs-gui/bin/mkltfs -e file -d "$tape" -s DEB001 -n check -f 2>&1 | grep -E "15024I|E "
-          QT_QPA_PLATFORM=offscreen ltfs-gui-cli self-test | head -n 20
+          QT_QPA_PLATFORM=offscreen ltfs-gui-cli self-test | tee self-test.txt | head -n 24
+          grep -q "^TLS: OpenSSL" self-test.txt
       - name: Keep the package
         uses: actions/upload-artifact@v4
         with:
@@ -144,3 +197,10 @@ jobs:
         with:
           name: package-macos-${{ matrix.os }}
           path: dist/*.dmg
+      - name: Keep the screenshots taken without macFUSE
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: check-macos-${{ matrix.os }}
+          path: build/macos/screenshots-without-macfuse
+          if-no-files-found: ignore

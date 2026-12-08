@@ -104,13 +104,17 @@ From the [Releases page](https://github.com/harrypm/ltfs-gui/releases):
   chmod +x ltfs-gui-*-linux-*.AppImage
   ./ltfs-gui-*-linux-*.AppImage
   ```
-  It carries Qt and the LTFS core (`ltfs`, `mkltfs`, `ltfsck`); nothing is installed. Mounting a tape still needs the system's FUSE helper (`fuse3` or `fuse` package) and the drive access of [step 4](#4-give-your-user-the-tape-drive). If the AppImage itself does not start because FUSE is missing, `./ltfs-gui-*.AppImage --appimage-extract-and-run` runs it without FUSE.
+  Nothing is installed, and nothing else has to be: the AppImage carries the LTFS core (`ltfs`, `mkltfs`, `ltfsck`), Qt and every other library it loads, also the X11, font and TLS libraries that a minimal installation does not have, and fonts for a system without any. Only the C library (glibc) and the C++ runtime come from the system. Every build is run on bare Debian, Ubuntu, Fedora, openSUSE and Arch systems before it is published.
+
+  Two things cannot be inside an AppImage, because they belong to the system: FUSE (the kernel's `/dev/fuse` and the helper `fusermount`, from the `fuse3` or `fuse` package) and the access to the drive of [step 4](#4-give-your-user-the-tape-drive). FUSE is needed to mount a tape; the Mount tab says what is missing. If the AppImage itself does not start because FUSE is missing, `./ltfs-gui-*.AppImage --appimage-extract-and-run` runs it without.
+
+  The command line is in the AppImage too: `./ltfs-gui-*.AppImage cli self-test` (any `ltfs-gui-cli` command after `cli`), or make a link named `ltfs-gui-cli` that points at the AppImage.
 - **.deb** for Ubuntu 24.04 (`ltfs-gui-<version>-ubuntu-24.04-amd64.deb`) or Debian 13 (`...-debian-13-amd64.deb`):
   ```bash
   sudo apt install ./ltfs-gui-<version>-ubuntu-24.04-amd64.deb
   sudo usermod -aG tape "$USER"    # then log out and in
   ```
-  It installs the app and `ltfs-gui-cli` in `/usr/bin`, the LTFS core in `/usr/lib/ltfs-gui`, and the udev rule and `sg` module setting of step 4; Qt, ICU and libxml2 come from the distribution. Remove it with `sudo apt remove ltfs-gui`.
+  It installs the app and `ltfs-gui-cli` in `/usr/bin`, the LTFS core in `/usr/lib/ltfs-gui`, and the udev rule and `sg` module setting of step 4. Qt, ICU, libxml2 and the FUSE helper (`fuse3`) come from the distribution: `apt` installs them along, also with `--no-install-recommends`. Remove it with `sudo apt remove ltfs-gui`.
 
 Then [check](#5-check) and [mount a first tape](#6-first-tape).
 
@@ -198,7 +202,7 @@ What you get today: the app, the file browser and copier, the update check, a li
 1. From the [Releases page](https://github.com/harrypm/ltfs-gui/releases): `ltfs-gui-<version>-macos-arm64.dmg` for Apple Silicon, `...-macos-x86_64.dmg` for Intel. macOS 15 or newer.
 2. Open it and drag **LTFS Manager** to Applications.
 3. The app is signed ad hoc, not with an Apple Developer ID, so the first start is refused. Allow it once: right-click the app, **Open**, then **Open** again (or System Settings > Privacy & Security > **Open Anyway**).
-4. Install **macFUSE** from https://macfuse.github.io and allow its system extension (System Settings > Privacy & Security, then restart). The LTFS programs inside the app link to macFUSE's library: without it they do not start, and Mount and Format say so.
+4. To mount tapes, install **macFUSE**. Its installer comes inside the app: the Mount tab shows **Install macFUSE...** while macFUSE is missing. Afterwards allow its system extension (System Settings > Privacy & Security, then restart). Everything else, also formatting and checking a tape, works without macFUSE. (macFUSE is its developer's software, passed on unchanged under its licence; a newer version is at https://macfuse.github.io.)
 
 `/Applications/LTFS\ Manager.app/Contents/MacOS/ltfs-gui-cli self-test` says what is present.
 

@@ -277,9 +277,16 @@ QStringList mountPrerequisiteProblems()
                                    "installer again, or install it from %1.").arg(QLatin1String(platform::kWinFspUrl));
 #elif defined(Q_OS_MACOS)
     if (!QFileInfo::exists(QStringLiteral("/Library/Filesystems/macfuse.fs"))
-        && !QFileInfo::exists(QStringLiteral("/Library/Filesystems/osxfuse.fs")))
-        problems << QStringLiteral("macFUSE is not installed. Mounting needs it: https://macfuse.github.io (allow its system "
-                                   "extension in System Settings > Privacy & Security, then restart).");
+        && !QFileInfo::exists(QStringLiteral("/Library/Filesystems/osxfuse.fs"))) {
+        const QString installer = platform::bundledMacFuseInstaller();
+        if (installer.isEmpty())
+            problems << QStringLiteral("macFUSE is not installed. Mounting needs it: %1 (allow its system extension in "
+                                       "System Settings > Privacy & Security, then restart).").arg(QLatin1String(platform::kMacFuseUrl));
+        else
+            problems << QStringLiteral("macFUSE is not installed. Mounting needs it. Its installer comes with LTFS Manager "
+                                       "(Install macFUSE on the Mount tab opens it): %1. Afterwards allow its system extension "
+                                       "in System Settings > Privacy & Security, then restart.").arg(installer);
+    }
 #else
     // The LTFS core links FUSE 2 (libfuse.so.2), which mounts through the
     // setuid helper "fusermount". Distributions name the package differently,

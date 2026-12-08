@@ -48,7 +48,7 @@ Releases of LTFS Manager are tagged `gui-v<version>` on the [releases page](http
 |---|---|
 | Windows 10 / 11, x64 | Setup program `ltfs-gui-<version>-windows-x64-setup.exe`, or the portable `...-portable.zip`. Both hold the app, the LTFS core and the WinFsp installer. |
 | Linux x86_64 and arm64 | AppImage `ltfs-gui-<version>-linux-x86_64.AppImage` (or `-aarch64`) for any distribution with glibc 2.36 or newer, or the `.deb` for Ubuntu 24.04 or Debian 13. Both hold the app and the LTFS core. Other distributions: [build from source](docs/INSTALL.md#from-source). |
-| macOS, Apple Silicon and Intel | Disk image `ltfs-gui-<version>-macos-arm64.dmg` (or `-x86_64`), macOS 15 or newer, with the app and the LTFS core. Mounting needs macFUSE; the drive tools are not there yet on macOS ([details](docs/INSTALL.md#macos)). |
+| macOS, Apple Silicon and Intel | Disk image `ltfs-gui-<version>-macos-arm64.dmg` (or `-x86_64`), macOS 15 or newer, with the app, the LTFS core and the macFUSE installer (mounting needs macFUSE: **Install macFUSE** on the Mount tab). The drive tools are not there yet on macOS ([details](docs/INSTALL.md#macos)). |
 
 Each release has these packages and a `SHA256SUMS.txt` with their checksums. Builds newer than the latest release come from the CI artifacts or your own build: see [docs/INSTALL.md](docs/INSTALL.md#1-get-a-package). Installed copies check for updates when asked (Settings > Updates) and verify every download against its SHA-256.
 
