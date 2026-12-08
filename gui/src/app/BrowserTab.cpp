@@ -26,6 +26,10 @@
 #include <QUrl>
 #include <QVBoxLayout>
 
+#ifdef Q_OS_WIN
+#include <windows.h>
+#endif
+
 using namespace ltfsgui;
 
 namespace {
@@ -36,9 +40,95 @@ bool isTape(const QStorageInfo &s)
         || QString::fromLocal8Bit(s.device()).startsWith(QLatin1String("ltfs:"));
 }
 
+#ifdef Q_OS_WIN
+// "X:/" for a path on a drive letter, else empty.
+QString driveRoot(const QString &path)
+{
+    const QString p = QDir::fromNativeSeparators(path);
+    return p.size() >= 2 && p.at(0).isLetter() && p.at(1) == QLatin1Char(':') ? p.left(2).toUpper() + QLatin1Char('/') : QString();
+}
+
+// Name and file system of a drive letter, asked of Windows directly.
+// QStorageInfo goes through the volume's GUID name, which a tape mounted
+// without Administrator rights (a WinFsp drive letter of this session only)
+// does not have: Qt then reports it as invalid and the tape went missing.
+bool volumeInfo(const QString &root, QString *name, QString *fileSystem)
+{
+    wchar_t nameBuf[MAX_PATH + 1] = {}, fsBuf[MAX_PATH + 1] = {};
+    const std::wstring native = QDir::toNativeSeparators(root).toStdWString();
+    if (!GetVolumeInformationW(native.c_str(), nameBuf, MAX_PATH + 1, nullptr, nullptr, nullptr, fsBuf, MAX_PATH + 1))
+        return false;
+    *name = QString::fromWCharArray(nameBuf);
+    *fileSystem = QString::fromWCharArray(fsBuf);
+    return true;
+}
+#endif
+
 bool isOnTape(const QString &path)
 {
+#ifdef Q_OS_WIN
+    const QString root = driveRoot(path);
+    if (!root.isEmpty()) {
+        const std::wstring native = QDir::toNativeSeparators(root).toStdWString();
+        QString name, fileSystem;
+        return GetDriveTypeW(native.c_str()) != DRIVE_REMOTE && volumeInfo(root, &name, &fileSystem)
+            && fileSystem.compare(QLatin1String("LTFS"), Qt::CaseInsensitive) == 0;
+    }
+#endif
     return isTape(QStorageInfo(path));
+}
+
+struct Location {
+    QString root;  // "C:/", "/media/tape"
+    QString text;  // what the list shows
+    bool tape = false;
+};
+
+// The volumes to offer in the location lists. On Windows a mapped network
+// drive whose server cannot be reached makes every query of that drive wait
+// for the network (more than a minute each), which froze the window at start.
+// Network drives are therefore listed without asking them anything; the wait
+// only happens if one is chosen.
+QList<Location> locations()
+{
+    QList<Location> out;
+#ifdef Q_OS_WIN
+    const DWORD letters = GetLogicalDrives();
+    for (int i = 0; i < 26; ++i) {
+        if (!(letters & (1u << i)))
+            continue;
+        const QString root = QStringLiteral("%1:/").arg(QLatin1Char('A' + i));
+        const std::wstring native = QDir::toNativeSeparators(root).toStdWString();
+        const UINT type = GetDriveTypeW(native.c_str());
+        if (type == DRIVE_NO_ROOT_DIR || type == DRIVE_UNKNOWN)
+            continue;
+        if (type == DRIVE_REMOTE) {
+            out << Location{root, QStringLiteral("%1  (network drive)").arg(QDir::toNativeSeparators(root)), false};
+            continue;
+        }
+        QString name, fileSystem;
+        if (!volumeInfo(root, &name, &fileSystem))
+            continue; // not ready: an empty card reader or optical drive
+        Location l{root, QDir::toNativeSeparators(root), fileSystem.compare(QLatin1String("LTFS"), Qt::CaseInsensitive) == 0};
+        if (!name.isEmpty())
+            l.text += QStringLiteral("  %1").arg(name);
+        out << l;
+    }
+#else
+    for (const QStorageInfo &s : QStorageInfo::mountedVolumes()) {
+        if (!s.isValid() || !s.isReady())
+            continue;
+        Location l{s.rootPath(), QDir::toNativeSeparators(s.rootPath()), isTape(s)};
+        if (!s.name().isEmpty())
+            l.text += QStringLiteral("  %1").arg(s.name());
+        out << l;
+    }
+#endif
+    for (Location &l : out) {
+        if (l.tape)
+            l.text += QStringLiteral("  [tape]");
+    }
+    return out;
 }
 
 QString sizeText(qint64 bytes)
@@ -216,24 +306,16 @@ QWidget *BrowserTab::makePane(Pane &pane, const QString &title)
 void BrowserTab::refreshLocations()
 {
     QString firstTape;
+    const QList<Location> found = locations();
+    for (const Location &l : found) {
+        if (l.tape && firstTape.isEmpty())
+            firstTape = l.root;
+    }
     for (Pane *p : {&m_left, &m_right}) {
         const QString keep = p->location->currentData().toString();
         p->location->clear();
-        for (const QStorageInfo &s : QStorageInfo::mountedVolumes()) {
-            if (!s.isValid() || !s.isReady())
-                continue;
-            const bool tape = isTape(s);
-            const QString root = s.rootPath();
-            QString text = QDir::toNativeSeparators(root);
-            if (!s.name().isEmpty())
-                text += QStringLiteral("  %1").arg(s.name());
-            if (tape) {
-                text += QStringLiteral("  [tape]");
-                if (firstTape.isEmpty())
-                    firstTape = root;
-            }
-            p->location->addItem(text, root);
-        }
+        for (const Location &l : found)
+            p->location->addItem(l.text, l.root);
         const int i = p->location->findData(keep);
         if (i >= 0)
             p->location->setCurrentIndex(i);
@@ -251,10 +333,29 @@ void BrowserTab::setPanePath(Pane &pane, const QString &path)
     const QString clean = QDir::cleanPath(QFileInfo(path).absoluteFilePath());
     pane.view->setRootIndex(pane.model->index(clean));
     pane.path->setText(QDir::toNativeSeparators(clean));
+#ifdef Q_OS_WIN
+    const QString root = driveRoot(clean).isEmpty() ? QStorageInfo(clean).rootPath() : driveRoot(clean);
+#else
     const QString root = QStorageInfo(clean).rootPath();
+#endif
     const int i = pane.location->findData(root);
     if (i >= 0)
         pane.location->setCurrentIndex(i);
+}
+
+void BrowserTab::openFolders(const QString &computer, const QString &tape)
+{
+    refreshLocations();
+    for (const auto &[pane, path] : {std::pair<Pane *, QString>{&m_left, computer}, {&m_right, tape}}) {
+        if (path.isEmpty())
+            continue;
+        setPanePath(*pane, path);
+        if (QDir::cleanPath(panePath(*pane)).compare(QDir::cleanPath(QDir::fromNativeSeparators(path)), Qt::CaseInsensitive) != 0)
+            AppLog::log(QStringLiteral("Browser: %1 is not a folder that can be shown").arg(QDir::toNativeSeparators(path)));
+        else
+            AppLog::log(QStringLiteral("Browser: showing %1%2").arg(QDir::toNativeSeparators(path),
+                                                                     isOnTape(path) ? QStringLiteral(" (on tape)") : QString()));
+    }
 }
 
 QString BrowserTab::panePath(const Pane &pane) const

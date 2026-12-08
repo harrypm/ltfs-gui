@@ -28,6 +28,9 @@ public:
     ~BrowserTab() override;
     bool copying() const { return m_thread != nullptr; }
 
+    // Show these folders: computer side, tape side (an empty path keeps that side).
+    void openFolders(const QString &computer, const QString &tape);
+
 public slots:
     void refreshLocations();
 

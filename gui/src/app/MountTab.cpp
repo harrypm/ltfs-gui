@@ -421,9 +421,10 @@ void MountTab::mount()
 QList<MountTab::Mounted> MountTab::mountedVolumes() const
 {
     QList<Mounted> list;
+#ifndef Q_OS_WIN
     for (const MountedVolume &v : listLtfsMounts())
         list << Mounted{v.mountPoint, v.devName, v.fileSystem};
-#ifdef Q_OS_WIN
+#else
     for (const BackgroundMount &m : bgmount::load()) {
         if (!m.placeholder && QFileInfo::exists(m.mountPoint + QStringLiteral("/")))
             list << Mounted{m.mountPoint, m.devName, QStringLiteral("WinFsp (stays mounted when this window closes)")};

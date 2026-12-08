@@ -1,4 +1,5 @@
 #include "app/AppLog.h"
+#include "app/BrowserTab.h"
 #include "app/DriveModel.h"
 #include "app/GuiTest.h"
 #include "app/JobRunner.h"
@@ -196,6 +197,10 @@ int main(int argc, char *argv[])
                                    QStringLiteral("Open with this drive selected: index, device path, LTFS device name or serial."),
                                    QStringLiteral("drive"));
     QCommandLineOption tabOption(QStringLiteral("tab"), QStringLiteral("Open on this tab: name (e.g. mam, diagnostics) or number."), QStringLiteral("tab"));
+    QCommandLineOption browseOption(QStringLiteral("browse"),
+                                    QStringLiteral("Browser tab: show this folder on the computer side."), QStringLiteral("folder"));
+    QCommandLineOption browseTapeOption(QStringLiteral("browse-tape"),
+                                        QStringLiteral("Browser tab: show this folder of a mounted tape on the tape side."), QStringLiteral("folder"));
     QCommandLineOption selfTestOption(QStringLiteral("self-test"), QStringLiteral("Print platform support, drives and LTFS programs found, then exit."));
     QCommandLineOption guiTestOption(QStringLiteral("gui-test"),
                                      QStringLiteral("Load the window and test its functions (read-only drive functions when a drive is present), print PASS/FAIL, exit 1 on failure."));
@@ -203,7 +208,8 @@ int main(int argc, char *argv[])
     QCommandLineOption shotsOption(QStringLiteral("screenshots"), QStringLiteral("Save a PNG of every tab (light and dark) to <dir>, then exit."), QStringLiteral("dir"));
     QCommandLineOption noElevateOption(QStringLiteral("no-elevate"),
                                        QStringLiteral("Windows: do not ask for Administrator rights at start (drive commands then need \"Restart as Administrator\")."));
-    parser.addOptions({driveOption, tabOption, selfTestOption, guiTestOption, outOption, shotsOption, noElevateOption});
+    parser.addOptions({driveOption, tabOption, browseOption, browseTapeOption, selfTestOption, guiTestOption, outOption, shotsOption,
+                       noElevateOption});
     parser.process(app);
 
     const bool guiTest = parser.isSet(guiTestOption);
@@ -245,6 +251,8 @@ int main(int argc, char *argv[])
         options.outFile = parser.value(outOption);
         return runGuiTest(window, drives, jobs, options);
     }
+    if (parser.isSet(browseOption) || parser.isSet(browseTapeOption))
+        window.browser()->openFolders(parser.value(browseOption), parser.value(browseTapeOption));
     if (parser.isSet(shotsOption))
         return screenshots(parser.value(shotsOption), window, drives);
 

@@ -178,6 +178,17 @@ ToolExit interpretToolExit(const QString &program, int exitCode)
 QList<MountedVolume> listLtfsMounts()
 {
     QList<MountedVolume> out;
+#ifdef Q_OS_WIN
+    // WinFsp volumes do not carry the "ltfs:<device>" name FUSE gives them on
+    // Linux and macOS, so the recorded mounts are the list. Not enumerating
+    // every volume also matters: a disconnected network drive can block that
+    // for minutes, and this runs from the status bar every few seconds.
+    for (const BackgroundMount &m : bgmount::load()) {
+        if (!m.placeholder)
+            out << MountedVolume{m.mountPoint, m.devName, QStringLiteral("LTFS (WinFsp)")};
+    }
+    return out;
+#endif
     for (const QStorageInfo &s : QStorageInfo::mountedVolumes()) {
         const QString device = QString::fromLocal8Bit(s.device());
         if (!device.startsWith(QLatin1String("ltfs:")))

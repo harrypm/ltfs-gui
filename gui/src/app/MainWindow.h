@@ -16,6 +16,7 @@ class MainWindow : public QMainWindow {
 public:
     MainWindow(DriveModel *drives, JobRunner *jobs, QWidget *parent = nullptr);
     QTabWidget *tabs() const { return m_tabs; }
+    class BrowserTab *browser() const { return m_browser; }
     // Sub-tab widgets (MAM), for the screenshot walk.
     QList<QTabWidget *> nestedTabs() const;
     // Normal start only: the optional once-a-day look for a new version.

@@ -161,3 +161,54 @@ Package rebuilt first (ctest 5/5). Elevated script (UAC) using only dist/: ltfs-
 - `MOUNTING_FIXES_SUMMARY.md` marked historical (it is about `ltfs_gui.py`); `docs/README.md` lists the new documents.
 - The Windows package now carries `README_LTFS_GUI.md`, `QUICKSTART.md`, `docs/INSTALL.md` and `docs/PLATFORMS.md` under their repository names (it had the app README renamed to `README.md`, which broke the links between them).
 - Checked: every relative link and anchor in the seven documents resolves (script); the package build passes and contains the four files. The install steps themselves are the ones the container runs and the Windows tests exercised; nobody has followed the written guide start to finish on a clean machine.
+
+## Main branch, upstream pull request (2026-12-08)
+
+> good commit and push my main, and make a PR for upstream for all the fixes for the core binarys
+
+- `master` fast-forwarded to `windows-core` (e2f407c) and pushed.
+- Upstream's active branch is `main` (releases, 2.4.9.x); this fork's core follows upstream's older `master` (2.5 development). Checked each core fix against `main`:
+  - already there: the unified I/O scheduler returning the bytes it took (v2.4.9.0), linking both ICU libraries;
+  - not applicable: everything that is the MinGW-w64/WinFsp port (`main` has no WinFsp layer and its own MSVC Windows code), which would be a feature to propose separately, rebased on `main`;
+  - still needed: `ltfs_fsops_readlink_path()` not closing the dentry on its early returns and using the target of a non-symlink, and the `%ld` format for `seekLatency` in the file backend.
+- Pull request with those: https://github.com/LinearTapeFileSystem/ltfs/pull/674 (branch `fix/readlink-handle-leak` in this fork, from upstream `main`). Built on `main` at 41b843f in an Ubuntu 24.04 container, no warnings in the changed files; simulated tape mounted through FUSE there: readlink of a symlink (200 times), readlink of a regular file, the `seekLatency` attribute, clean unmount, `ltfsck` consistent.
+- The same review found a third early return in the fork's copy of that function (live link branch) that still did not close the dentry: fixed here too.
+- Correction to the README entry above: the "one-command install" it removed pointed at upstream's repository, where there is no such script. This fork does have `scripts/install-ubuntu.sh`; it dates from the Python GUI (it installs python3-tk and looks for `ltfs_gui.py`) and is left as it is.
+
+## Explorer reading files while browsing
+
+> I want to also fix file system interaction i.g unless exploer opens a file dont start a seek action while browsing etc this wastes tape ware life and also buggs out windows finder.
+
+- Cause: Explorer reads file contents for thumbnails, icons and the properties behind columns and tooltips. On tape each read is a seek.
+- Windows has an attribute for this, FILE_ATTRIBUTE_OFFLINE; tape and HSM file systems set it (HPE StoreOpen's x on the icons). WinFsp's FUSE layer cannot report it: `st_flags` maps only hidden, read-only, system and archive (checked in the installed headers and in WinFsp's `fuse_intf.c`).
+- `src/ltfs_winfsp.c`: the FUSE layer is itself a WinFsp file system with a public callback table (`FSP_FILE_SYSTEM_INTERFACE`). `ltfs.exe` replaces that table with a copy whose callbacks call the original and add OFFLINE to the file information they return (open, create, get/set info, directory listings) for files that hold data. The `FSP_FILE_SYSTEM` object is private to WinFsp's `struct fuse`; it is found by content (a pointer in that struct to a readable object whose `UserContext` points back at it), not by an offset. Not found: nothing changes, warning 14127W.
+- Installed from the first requests (WinFsp creates the object after the FUSE init callback). Option `-o nooffline_attr`; default on. Messages 14126I/14127W.
+- `winfsp/winfsp.h` under MinGW: it declares `_ReadWriteBarrier()` as a function where MinGW has a macro; handled in the one file that includes it.
+- Tested with WinFsp 2.2 on simulated tapes (13 files: JPEG, WAV, EXE, TTF, text, one empty):
+  - files have Offline (`attrib` shows O), folders and the empty file do not;
+  - a real Explorer window on the folder, extra large icons, 12 to 15 s: 0 read requests with the attribute (two runs); 10 without it in the default view;
+  - the shell asked directly for every detail column and a thumbnail of each file: 7 read requests with the attribute (the four JPEGs, thumbnail factory called directly), 6802 without;
+  - opening a file reads it, content hash matches; write, overwrite, rename, delete, unmount, `ltfsck`, read-only remount, verified copy with `ltfs-gui-cli copy`: all as before.
+- Not tested: a real tape and drive; Explorer's preview pane; third-party shell extensions.
+
+## README header and screenshots
+
+> update my main branch readme with the Vrecord style of icon at top and Images of the GUI app etc
+
+- README.md now opens like the Vrecord fork's: centred icon (`gui/resources/ltfs-gui.png`), name, one-line description, badges (CI, platforms, Qt 6.4+, licence), link row, the Browser tab as the main picture; then summary, download table, six screenshots, documentation table; the LTFS core's README follows. No release badge: there is no `gui-v` release yet and it would show "no releases found".
+- Screenshots (`docs/images/ltfs-manager-*.png`): Windows build, dark theme, `ltfs-gui --screenshots`, offscreen. Only demo content: a simulated tape "Archive 2024" mounted at X: from a temporary `subst` drive, a demo project folder, tool paths under that drive. Every image was looked at before committing; the first attempt showed the real tape's folder on the tape side and was not used.
+- New options `--browse FOLDER` and `--browse-tape FOLDER` (Browser tab), needed to point the panes at the demo folders.
+- Committed and pushed as a2e0031 on `windows-core` and `master`. The README leaves out the offline attribute, which is not committed yet.
+
+### Bugs found while doing it (fixed, not committed yet)
+
+- A disconnected mapped network drive made every volume query wait about 84 s (GetVolumeInformation, error 53). The Browser tab queried every drive letter when the window opened, and the status bar's mount check enumerated every volume every 5 s: the GUI test took 702 s instead of 3 s, the self-test 509 s. Now: on Windows the LTFS mount list comes from the recorded mounts only, and the Browser lists network drives without querying them. GUI test 2.6 to 4.6 s with the disconnected drive still mapped.
+- A tape mounted without Administrator rights (a WinFsp drive letter of this session only) was invisible to the Browser: QStorageInfo goes through the volume's GUID name, which such a mount does not have. The Browser now asks Windows for the file system directly.
+- `ltfs-gui-cli mounts` listed nothing on Windows; it now lists the recorded mounts.
+- The packaged app has no offscreen Qt platform plugin, so `QT_QPA_PLATFORM=offscreen` with the package shows Qt's (hidden) error box and waits. Only matters for scripted screenshots; the scratch copy got `qoffscreen.dll`.
+
+### 2026-12-08: Linux check of the uncommitted changes interrupted
+
+- The Ubuntu 24.04 container build of the working tree (with `src/ltfs_winfsp.c`) stopped at its build step at 02:29; the build host froze about 02:31 and was restarted about 04:57. That build ran uncapped (10 compile jobs) next to two other CI builds on a 16 GB host without swap, so it most likely added to the freeze.
+- The check scripts on the build host are now capped: `docker run --cpus=2 --memory=3g --memory-swap=3g`, `ninja -j2`, `make -j2`. The rerun waits until the host is quiet (load under 6, no compiles, parity check finished).
+- Static check meanwhile: `src/ltfs_winfsp.c` is wrapped in `#ifdef mingw_PLATFORM` (an empty unit on Linux and macOS). The calls in `ltfs_fuse.c` become a no-op macro outside `mingw_PLATFORM && FSP_FUSE_API`, and `priv` is still used in those functions. The `offline_attr` option parses on every platform and only has an effect on Windows.
