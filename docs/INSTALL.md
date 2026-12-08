@@ -5,8 +5,8 @@ Step by step for each system, from getting the program to the first mounted tape
 | System | How it is installed |
 |---|---|
 | [Windows 10/11 x64](#windows) | Setup program or portable zip. Both hold everything: the app, the LTFS core and the WinFsp installer. |
-| [Linux](#linux) | Built from source with your distribution's packages. No `.deb`, `.rpm` or AppImage yet. |
-| [macOS](#macos) | Built from source. The app runs; drive tools and a bundled LTFS core are not there yet. |
+| [Linux](#linux) | AppImage (x86_64, aarch64) or `.deb` (Ubuntu 24.04, Debian 13), each with the LTFS core; or built from source. |
+| [macOS](#macos) | Disk image (Apple Silicon or Intel) with the app and the LTFS core. Drive tools are not there yet on macOS. |
 
 What works on which system, and what was tested, is in [PLATFORMS.md](PLATFORMS.md). What the app does is in [README_LTFS_GUI.md](../README_LTFS_GUI.md).
 
@@ -18,7 +18,7 @@ Releases of LTFS Manager are on the repository's [Releases page](https://github.
 
 - `ltfs-gui-<version>-windows-x64-setup.exe`: the setup program
 - `ltfs-gui-<version>-windows-x64-portable.zip`: the same files as a folder to unzip
-- `SHA256SUMS-windows-x64.txt`: checksums of both
+- `SHA256SUMS.txt`: checksums of every package of the release
 
 Builds newer than the latest release come from either of these:
 
@@ -95,6 +95,27 @@ Left behind on purpose: your settings (registry `HKEY_CURRENT_USER\Software\ltfs
 
 ## Linux
 
+### Packages
+
+From the [Releases page](https://github.com/harrypm/ltfs-gui/releases):
+
+- **AppImage** for any distribution with glibc 2.36 or newer (Debian 12, Ubuntu 22.10 and later, Fedora, openSUSE, Arch): `ltfs-gui-<version>-linux-x86_64.AppImage`, or `-aarch64` for 64-bit ARM. Make it executable and start it:
+  ```bash
+  chmod +x ltfs-gui-*-linux-*.AppImage
+  ./ltfs-gui-*-linux-*.AppImage
+  ```
+  It carries Qt and the LTFS core (`ltfs`, `mkltfs`, `ltfsck`); nothing is installed. Mounting a tape still needs the system's FUSE helper (`fuse3` or `fuse` package) and the drive access of [step 4](#4-give-your-user-the-tape-drive). If the AppImage itself does not start because FUSE is missing, `./ltfs-gui-*.AppImage --appimage-extract-and-run` runs it without FUSE.
+- **.deb** for Ubuntu 24.04 (`ltfs-gui-<version>-ubuntu-24.04-amd64.deb`) or Debian 13 (`...-debian-13-amd64.deb`):
+  ```bash
+  sudo apt install ./ltfs-gui-<version>-ubuntu-24.04-amd64.deb
+  sudo usermod -aG tape "$USER"    # then log out and in
+  ```
+  It installs the app and `ltfs-gui-cli` in `/usr/bin`, the LTFS core in `/usr/lib/ltfs-gui`, and the udev rule and `sg` module setting of step 4; Qt, ICU and libxml2 come from the distribution. Remove it with `sudo apt remove ltfs-gui`.
+
+Then [check](#5-check) and [mount a first tape](#6-first-tape).
+
+### From source
+
 Built from source: the LTFS core with autotools, LTFS Manager with CMake. The steps below were run in fresh containers of Ubuntu 24.04, Debian 13, Fedora 45, openSUSE Tumbleweed and Arch ([results](PLATFORMS.md#tested-distributions)); mounting and a real drive were not part of those runs.
 
 Qt 6.4 or newer is needed. Ubuntu 22.04 and Debian 11 ship an older one; see [PLATFORMS.md](PLATFORMS.md#what-it-needs).
@@ -170,7 +191,18 @@ Start **LTFS Manager** from the menu (or `ltfs-gui`). Load a cartridge, open **M
 
 ## macOS
 
-What you get today: the app, the file browser and copier, the update check, and a list of attached tape drives. Not yet: the drive tools (status, cartridge memory, diagnostics, encryption), and an LTFS core built or bundled by this project.
+What you get today: the app, the file browser and copier, the update check, a list of attached tape drives, and the LTFS core (`ltfs`, `mkltfs`, `ltfsck`, with the IOKit tape backend) inside the app. Not yet: the drive tools (status, cartridge memory, diagnostics, encryption), and a test with a real drive.
+
+### Disk image
+
+1. From the [Releases page](https://github.com/harrypm/ltfs-gui/releases): `ltfs-gui-<version>-macos-arm64.dmg` for Apple Silicon, `...-macos-x86_64.dmg` for Intel. macOS 15 or newer.
+2. Open it and drag **LTFS Manager** to Applications.
+3. The app is signed ad hoc, not with an Apple Developer ID, so the first start is refused. Allow it once: right-click the app, **Open**, then **Open** again (or System Settings > Privacy & Security > **Open Anyway**).
+4. Install **macFUSE** from https://macfuse.github.io and allow its system extension (System Settings > Privacy & Security, then restart). The LTFS programs inside the app link to macFUSE's library: without it they do not start, and Mount and Format say so.
+
+`/Applications/LTFS\ Manager.app/Contents/MacOS/ltfs-gui-cli self-test` says what is present.
+
+### From source
 
 ```bash
 brew install qtbase ninja
@@ -199,12 +231,12 @@ The update check in the app only sees published releases whose tag is `gui-v<ver
    git tag "gui-v$(head -n 1 gui/VERSION)"
    git push origin "gui-v$(head -n 1 gui/VERSION)"
    ```
-3. The workflow **Release LTFS Manager** (`.github/workflows/release-gui.yml`) starts on the tag. It stops if the tag and `gui/VERSION` differ. Otherwise it installs WinFsp and the MSYS2 packages on a Windows runner, runs `packaging/windows/build-windows.sh` (build, tests, LTFS core, portable zip, setup program) and attaches the two packages and `SHA256SUMS-windows-x64.txt` to a **draft** release.
+3. The workflow **Release LTFS Manager** (`.github/workflows/release-gui.yml`) starts on the tag. It stops if the tag and `gui/VERSION` differ. Otherwise it runs **Packages** (`.github/workflows/packages.yml`), which builds, tests and checks every package, each with the LTFS core inside: Windows (`packaging/windows/build-windows.sh`), the AppImages for x86_64 and aarch64 (`packaging/linux/build-appimage.sh`, in Debian 12), the `.deb` for Ubuntu 24.04 and Debian 13 (`packaging/linux/build-deb.sh`, then installed and tried in the same container) and the macOS disk images for arm64 and x86_64 (`packaging/macos/build-macos.sh`). It attaches all of them and one `SHA256SUMS.txt` to a **draft** release.
 4. Open the draft on the Releases page, write the notes, and publish it. From then on installed copies find it.
 
 Notes:
 
-- The CI job **Windows packages** runs the same build on every push and keeps the result as the artifact `ltfs-gui-windows-x64`, so the recipe is tested before any tag.
+- **Packages** also runs on pushes to a `release/...` branch and by hand (Actions > Packages > Run workflow), so the recipes can be tried before a tag; the packages are kept as artifacts of the run. The CI job **Windows packages** runs the Windows build on every push.
 - The workflow can also be started by hand for an existing tag (Actions > Release LTFS Manager > Run workflow), once the workflow file is on the default branch.
-- Without GitHub Actions: build locally with `packaging/windows/build-windows.sh`, then `gh release create gui-v<version> dist/*-portable.zip dist/*-setup.exe dist/SHA256SUMS-windows-x64.txt --draft`.
+- Without GitHub Actions: each script builds its package into `dist/` on a machine of its kind (`build-windows.sh` in MSYS2 UCRT64, `build-appimage.sh` and `build-deb.sh` on Linux, `build-macos.sh` on a Mac); then `gh release create gui-v<version> dist/<packages> --draft`.
 - The updater can be tried against a release list in a file before anything is published: see `LTFS_GUI_UPDATE_FEED` in [README_LTFS_GUI.md](../README_LTFS_GUI.md#gui-options-and-testing).

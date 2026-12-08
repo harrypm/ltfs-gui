@@ -7,7 +7,8 @@ The app talks to drives directly with SCSI commands (pass-through), so it needs 
 ## Install
 
 - **Windows**: the setup program or the portable zip from a release tagged `gui-v...` on the [Releases page](https://github.com/harrypm/ltfs-gui/releases). Both hold the app, the LTFS core and the WinFsp installer.
-- **Linux, macOS**: built from source.
+- **Linux**: the AppImage (x86_64 or aarch64, any distribution with glibc 2.36 or newer) or the `.deb` for Ubuntu 24.04 / Debian 13, from the same page. Both carry the LTFS core. Other distributions build from source.
+- **macOS**: the disk image for Apple Silicon or Intel (macOS 15 or newer), with the LTFS core inside the app. Mounting needs macFUSE.
 
 [QUICKSTART.md](QUICKSTART.md) is the short version; [docs/INSTALL.md](docs/INSTALL.md) has every step, where to get a Windows build newer than the latest release, updating, uninstalling and how a release is made.
 
@@ -17,11 +18,11 @@ The app talks to drives directly with SCSI commands (pass-through), so it needs 
 |---|---|---|---|
 | Find drives | sysfs (`st` and `sg`) | tape class driver (`\\.\TapeN`), SCSI adapters, and drives that still lack a driver | I/O Registry (listed, with the name LTFS uses) |
 | Drive tools (info, status, MAM, compression, encryption, diagnostics) | SG_IO on `/dev/sgN` | `IOCTL_SCSI_PASS_THROUGH_DIRECT` | not yet (IOKit SCSITask planned) |
-| Mount, format, check (LTFS core) | yes (FUSE 2) | yes: this repository's core with a Windows SCSI backend, mounted as a drive letter through WinFsp | the core builds with macFUSE; not packaged yet |
+| Mount, format, check (LTFS core) | yes (FUSE 2) | yes: this repository's core with a Windows SCSI backend, mounted as a drive letter through WinFsp | the core is in the app (IOKit tape backend, macFUSE); not yet tried with a real drive |
 | File browser and copier | yes | yes | yes |
 | Explorer agent (drive status, mount on load and after a restart) | n/a | yes | n/a |
-| Packages | build from source ([distributions](docs/PLATFORMS.md)) | portable zip and setup program | build from source |
-| Update check | yes (opens the release page) | yes (portable and setup program update themselves) | yes (opens the release page) |
+| Packages | AppImage (x86_64, aarch64), .deb (Ubuntu 24.04, Debian 13), or build from source ([distributions](docs/PLATFORMS.md)) | portable zip and setup program | disk image (arm64, x86_64) |
+| Update check | yes (the AppImage downloads its successor; .deb and own builds open the release page) | yes (portable and setup program update themselves) | yes (downloads and opens the new disk image) |
 
 [docs/PLATFORMS.md](docs/PLATFORMS.md) has the details per platform: tested distributions and their packages, FUSE, device permissions, and what is still missing.
 
@@ -101,8 +102,9 @@ LTFS Manager's releases are the tags `gui-v<version>` of this repository (the ot
 |---|---|
 | Windows, setup program | Downloads the new setup program and starts it; LTFS Manager closes. Refused while a tape is mounted, because `ltfs.exe` runs from the folder being replaced. Settings and the Explorer agent choice are kept. |
 | Windows, portable folder | Downloads the zip and unpacks it into a new folder next to the running one, which is not changed. The Explorer agent, if it runs from this folder, is pointed at the new one. |
-| Linux AppImage | Saves the new AppImage next to the running one and makes it executable. (No AppImage is published yet.) |
-| Distribution package, own build, macOS | Says that a newer version exists and opens the release page. |
+| Linux AppImage | Saves the new AppImage next to the running one and makes it executable. |
+| macOS app | Downloads the new disk image and opens it: quit LTFS Manager and drag the new one to Applications. |
+| .deb, own build | Says that a newer version exists and opens the release page. |
 
 ## GUI options and testing
 

@@ -113,7 +113,7 @@ jobs:
           ltfs-gui-cli tools | tee tools.txt
           grep -q "/usr/lib/ltfs-gui/bin/ltfs" tools.txt
           tape="$(mktemp -d)"
-          /usr/lib/ltfs-gui/bin/mkltfs -e file -d "$tape" -s DEB001 -n check -f | grep -E "15024I|E "
+          /usr/lib/ltfs-gui/bin/mkltfs -e file -d "$tape" -s DEB001 -n check -f 2>&1 | grep -E "15024I|E "
           QT_QPA_PLATFORM=offscreen ltfs-gui-cli self-test | head -n 20
       - name: Keep the package
         uses: actions/upload-artifact@v4
@@ -128,7 +128,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15-intel, macos-latest]
+        # both on macOS 15: the Homebrew libraries in the app need the macOS they were built for
+        os: [macos-15-intel, macos-15]
     steps:
       - name: Checkout
         uses: actions/checkout@v4

@@ -6,11 +6,13 @@ From nothing to a mounted tape. The full install steps, with updating and uninst
 
 **Windows 10/11 (x64)**
 
-1. Get `ltfs-gui-<version>-windows-x64-setup.exe` (or the portable zip) from the [Releases page](https://github.com/harrypm/ltfs-gui/releases), from a release tagged `gui-v...`. Before the first release is published: [a CI build or your own build](docs/INSTALL.md#1-get-a-package).
+1. Get `ltfs-gui-<version>-windows-x64-setup.exe` (or the portable zip) from the [Releases page](https://github.com/harrypm/ltfs-gui/releases), from a release tagged `gui-v...`. Newer than the latest release: [a CI build or your own build](docs/INSTALL.md#1-get-a-package).
 2. Run it. It installs LTFS Manager, the LTFS core and, if missing, WinFsp.
 3. Start **LTFS Manager** and accept the Administrator prompt (tape drives need it on Windows).
 
-**Linux** (Ubuntu 24.04, Debian 12 or newer, Fedora, openSUSE, Arch)
+**Linux**: the AppImage (`chmod +x`, then run it) or, on Ubuntu 24.04 / Debian 13, `sudo apt install ./ltfs-gui-<version>-<distribution>-amd64.deb`; both carry the LTFS core. Then `sudo usermod -aG tape "$USER"` and log out and in. [Details](docs/INSTALL.md#linux).
+
+From source (Ubuntu 24.04, Debian 12 or newer, Fedora, openSUSE, Arch):
 
 ```bash
 git clone https://github.com/harrypm/ltfs-gui.git && cd ltfs-gui
@@ -24,7 +26,7 @@ sudo modprobe sg
 sudo usermod -aG tape "$USER"    # then log out and in
 ```
 
-**macOS**: the app builds and runs, but has no drive tools yet. See [docs/INSTALL.md](docs/INSTALL.md#macos).
+**macOS**: the disk image for Apple Silicon or Intel; install macFUSE to mount. The drive tools are not there yet on macOS. See [docs/INSTALL.md](docs/INSTALL.md#macos).
 
 ## 2. Check that everything is found
 

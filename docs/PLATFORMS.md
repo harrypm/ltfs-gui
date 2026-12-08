@@ -75,7 +75,7 @@ In this order: the folder set in Settings (or `--tools-dir`), the program's own 
 
 ### Not there yet
 
-- No `.deb`, `.rpm` or AppImage is built. `packaging/appimage` and `packaging/linux` hold the pieces (AppRun, desktop file, icons, udev rule). The updater already knows what to do with an AppImage.
+- Packages: an AppImage for x86_64 and aarch64 (built in Debian 12, so glibc 2.36 or newer) and a `.deb` each for Ubuntu 24.04 and Debian 13, all with the LTFS core inside (`packaging/linux/build-appimage.sh`, `build-deb.sh`). No `.rpm` yet: Fedora, openSUSE and Arch use the AppImage or build from source.
 - Only x86_64 was tested. Nothing in the GUI is specific to it, and the LTFS core supports arm64, but neither was tried here.
 - The container tests have no tape drive and no `/dev/fuse`: they cover building, the unit tests, the GUI test and a simulated tape (`mkltfs`/`ltfsck` with the file backend), not mounting or a real drive.
 
@@ -85,8 +85,8 @@ In this order: the folder set in Settings (or `--tools-dir`), the program's own 
 - **Drives are listed** from the I/O Registry, the same way the LTFS core's `iokit` backend finds them, so the device name shown is the one `ltfs -o devname=` takes (the drive's index). This was written against the LTFS source and ran on a Mac without a tape drive: it has not seen a real drive yet.
 - **Drive tools are not written.** Direct SCSI commands need an IOKit SCSITask user client; until then the Drives, Diagnostics, MAM, Compression and Encryption functions say that the platform has no drive access.
 - **Mounting needs macFUSE** (https://macfuse.github.io), including the approval of its system extension in System Settings and a restart. The app and the self-test say when it is missing.
-- **The LTFS core is not built or bundled by this project on macOS yet.** Upstream LTFS builds there (ICU and libxml2 from Homebrew, macFUSE); with those programs on `PATH` or set in Settings, Mount and Format use them.
-- **No signed application or disk image is published.** CMake produces `ltfs-gui.app`; it is not signed or notarised.
+- **The LTFS core is inside the app** (`Contents/Resources/ltfs`: `ltfs`, `mkltfs`, `ltfsck`, the IOKit and file tape backends), with its Homebrew libraries; `mkltfs` and `ltfsck` were run from the packaged app on a simulated tape. It links to macFUSE's library, which is not bundled, so the core programs only start where macFUSE is installed. Not yet tried with a real drive.
+- **Disk images** for arm64 and x86_64 (`packaging/macos/build-macos.sh`), macOS 15 or newer (the Homebrew libraries they carry are built for it). The app is signed ad hoc, not with a Developer ID, and not notarised: the first start needs **Open** from the context menu.
 
 ## Windows
 
@@ -108,6 +108,7 @@ The check works everywhere; what happens next depends on how the copy was instal
 | Windows setup program | the install folder recorded in the registry is the folder the program runs from | new setup program, verified, started |
 | Windows portable folder | licence texts and `ltfs\bin` next to the program | new folder unpacked beside the old one |
 | Linux AppImage | the `APPIMAGE` environment variable | new AppImage saved beside the old one |
-| Anything else (distribution package, own build, macOS for now) | none of the above | release page |
+| macOS app | the program runs from an `.app` bundle that is not a build folder | new disk image, verified, opened |
+| Anything else (.deb, own build) | none of the above | release page |
 
-Releases of LTFS Manager are tagged `gui-v<version>`, matching `gui/VERSION`. Pushing such a tag starts `.github/workflows/release-gui.yml`, which builds the Windows packages and attaches them to a draft release; the update check only sees it once the draft is published.
+Releases of LTFS Manager are tagged `gui-v<version>`, matching `gui/VERSION`. Pushing such a tag starts `.github/workflows/release-gui.yml`, which builds the packages for Windows, Linux and macOS (`packages.yml`) and attaches them to a draft release; the update check only sees it once the draft is published.
