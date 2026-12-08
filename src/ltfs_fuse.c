@@ -349,12 +349,43 @@ int ltfs_fuse_fgetattr(const char *path, struct stat *stbuf, struct fuse_file_in
 	return errormap_fuse_error(ret);
 }
 
+#if defined(mingw_PLATFORM) && defined(FSP_FUSE_API)
+#include "ltfs_winfsp.h"
+
+/**
+ * Windows: have the volume report its files as offline, so that Explorer does
+ * not read them (and seek the tape) while folders are only browsed. WinFsp
+ * creates the object this works on after the init callback, so it is done
+ * from the first requests instead. See ltfs_winfsp.c.
+ */
+static void _win_report_files_offline(struct ltfs_fuse_data *priv)
+{
+	static volatile LONG settled = 0;
+	static volatile LONG attempts = 0;
+
+	if (settled || ! priv->offline_attr)
+		return;
+	if (ltfs_winfsp_report_files_offline(fuse_get_context()->fuse) == LTFS_WINFSP_DONE) {
+		if (! InterlockedExchange(&settled, 1))
+			ltfsmsg(LTFS_INFO, 14126I);
+	} else if (InterlockedIncrement(&attempts) >= 100) {
+		/* requests are being served, so the object exists: it is not recognised */
+		if (! InterlockedExchange(&settled, 1))
+			ltfsmsg(LTFS_WARN, 14127W);
+	}
+}
+#else
+#define _win_report_files_offline(priv) do { } while (0)
+#endif
+
 int ltfs_fuse_getattr(const char *path, struct stat *stbuf)
 {
 	struct ltfs_fuse_data *priv = fuse_get_context()->private_data;
 	struct dentry_attr attr;
 	ltfs_file_id id;
 	int ret;
+
+	_win_report_files_offline(priv);
 
 	ltfs_request_trace(FUSE_REQ_ENTER(REQ_GETATTR), 0, 0);
 
@@ -386,6 +417,8 @@ int ltfs_fuse_statfs(const char *path, struct statvfs *buf)
 	struct ltfs_fuse_data *priv = fuse_get_context()->private_data;
 	struct statvfs *stats = &priv->fs_stats;
 	struct device_capacity blockstat;
+
+	_win_report_files_offline(priv);
 
 	ltfs_request_trace(FUSE_REQ_ENTER(REQ_STATFS), 0, 0);
 
@@ -540,6 +573,8 @@ int ltfs_fuse_opendir(const char *path, struct fuse_file_info *fi)
 	void *dentry_handle;
 	int ret;
 	bool open_write;
+
+	_win_report_files_offline(priv);
 
 	ltfs_request_trace(FUSE_REQ_ENTER(REQ_OPENDIR), (uint64_t)fi->flags, 0);
 

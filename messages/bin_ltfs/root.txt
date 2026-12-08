@@ -162,6 +162,8 @@ root:table {
 		14123W:string { "The main function of FUSE returned error (%d)." }
 		14124E:string { "WinFsp is not installed. Mounting on Windows needs WinFsp (%s)." }
 		14125I:string { "Mounted read-only: changes to the volume are refused." }
+		14126I:string { "Files are reported as offline: Explorer and other programs do not read a file until it is opened (-o nooffline_attr turns this off)." }
+		14127W:string { "Files could not be marked as offline with this version of WinFsp. Explorer may read files, and so move the tape, while folders are browsed." }
 
 		// 14150 - 14199 are reserved for LE+
 

@@ -142,6 +142,7 @@ struct ltfs_fuse_data {
 	char *symlink_str;             /**< Symbolic Link type fetched by option (live or posix)*/
 	char *str_append_only_mode;    /**< option sting of scsi_append_only_mode */
 	int append_only_mode;          /**< Use append-only mode */
+	int offline_attr;              /**< Windows: report files as offline, so that browsing does not read them */
 
 	bool advanced_help;            /**< Include standard FUSE options on --help? */
 

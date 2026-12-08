@@ -40,6 +40,8 @@ You want to see your drive without an access error, `ltfs`, `mkltfs` and `ltfsck
 2. **Mount/Unmount** tab. Windows: drive letter `T:`. Linux: a folder under `~/LTFS`. Tick **Mount read-only** if you only want to read.
 3. **Mount Tape**, and give it a minute or more: the drive positions the tape and LTFS reads the index.
 
+On Windows the files then show a small x on their icons (the *offline* attribute). That is intended: it keeps Explorer from reading every file for thumbnails and properties, so browsing folders does not move the tape.
+
 ## 4. Copy files
 
 Use the **Browser** tab: this computer on one side, the tape on the other. It copies one file at a time in large blocks, checks each copy, and shows per file how long the tape took to reach it (seek) and to transfer it. Explorer or a file manager also works for copying.

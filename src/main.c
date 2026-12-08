@@ -140,6 +140,9 @@ static struct fuse_opt ltfs_options[] = {
 	LTFS_OPT("capture_index=%s",       capture_dir, 0),
 	LTFS_OPT("symlink_type=%s",        symlink_str, 0),
 	LTFS_OPT("scsi_append_only_mode=%s", str_append_only_mode, 0),
+	/* Windows: files carry FILE_ATTRIBUTE_OFFLINE (default), see ltfs_winfsp.c */
+	LTFS_OPT("offline_attr",           offline_attr, 1),
+	LTFS_OPT("nooffline_attr",         offline_attr, 0),
 	LTFS_OPT_KEY("-a",                 KEY_ADVANCED_HELP),
 	FUSE_OPT_KEY("-h",                 KEY_HELP),
 	FUSE_OPT_KEY("--help",             KEY_HELP),
@@ -579,6 +582,7 @@ int main(int argc, char **argv)
 	void *message_handle;
 
 	priv->verbose = LTFS_INFO;
+	priv->offline_attr = 1;
 	priv->allow_other = (geteuid() == 0) ? 1 : 0;
 	priv->pid_orig = getpid();
 

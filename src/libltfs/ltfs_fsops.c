@@ -2003,6 +2003,7 @@ int ltfs_fsops_readlink_path(const char* path, char* buf, size_t size, ltfs_file
 				memset( buf, 0, size);
 #ifndef mingw_PLATFORM
 				if ( size < strlen(d->target.name) - num1 + vol->mountpoint_len + 1 ){
+					ltfs_fsops_close(d, false, false, use_iosche, vol);
 					return -LTFS_SMALL_BUFFER;
 				}
 				strcpy(buf, vol->mountpoint);

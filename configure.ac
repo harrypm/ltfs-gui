@@ -320,7 +320,9 @@ then
     fi
     WINFSP_DIR="${winfsp_dir}"
     AC_SUBST([WINFSP_DIR])
-    FUSE_MODULE_CFLAGS="-I${winfsp_dir}/inc/fuse"
+    dnl inc/fuse: the FUSE API. inc: WinFsp's native structures (winfsp/winfsp.h),
+    dnl which src/ltfs_winfsp.c needs to report files as offline.
+    FUSE_MODULE_CFLAGS="-I${winfsp_dir}/inc/fuse -I${winfsp_dir}/inc"
     dnl Delay-loaded: the DLL is loaded from WinFsp's install folder at run time
     dnl (src/libltfs/arch/win/win_util.c), never bundled.
     dnl Linked through LIBS (added at the end of configure) so it comes after
