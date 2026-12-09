@@ -19,8 +19,10 @@
 #
 # usage: packaging/macos/build-macos.sh [build-dir]
 # env:   LTFS_GUI_DIST    where the .dmg goes (default: dist/)
-#        MACFUSE_DMG      macFUSE's disk image (default: Homebrew's download of
-#                         the macfuse cask, fetched when it is not there yet)
+#        MACFUSE_DMG      a local copy of macFUSE's disk image (default: the
+#                         release named in the script, downloaded and checked
+#                         by its checksum)
+#        MACFUSE_VERSION, MACFUSE_SHA256   another macFUSE release
 #        JOBS             parallel build jobs
 # needs: Homebrew: qtbase ninja cmake autoconf automake libtool pkg-config
 #        icu4c libxml2 ossp-uuid.
@@ -67,12 +69,25 @@ chmod u+w "$APP/Contents/PlugIns/platforms/libqoffscreen.dylib"
 echo "== macFUSE (installer, headers, library)"
 # macFUSE's licence allows passing it on with free software (see
 # packaging/macos/macfuse-LICENSE.txt, which goes along).
-MACFUSE_DMG="${MACFUSE_DMG:-$(brew --cache --cask macfuse 2>/dev/null || true)}"
-if [ ! -f "$MACFUSE_DMG" ]; then
-  brew fetch --cask macfuse > /dev/null
-  MACFUSE_DMG="$(brew --cache --cask macfuse)"
+# One known release, checked by its checksum, so every build carries the same
+# installer whatever Homebrew on the build machine has. MACFUSE_DMG names a
+# local copy of that file to use and skips the download.
+MACFUSE_VERSION="${MACFUSE_VERSION:-5.5.0}"
+MACFUSE_SHA256="${MACFUSE_SHA256:-92c21ef2db4199bcf5bddc8e6efb57b23ecb9715f74ab38cba2c77ab226d3830}"
+MACFUSE_URL="https://github.com/macfuse/macfuse/releases/download/macfuse-$MACFUSE_VERSION/macfuse-$MACFUSE_VERSION.dmg"
+if [ -z "${MACFUSE_DMG:-}" ]; then
+  MACFUSE_DMG="$BUILD/macfuse-$MACFUSE_VERSION.dmg"
+  if [ ! -f "$MACFUSE_DMG" ] || [ "$(shasum -a 256 "$MACFUSE_DMG" | cut -d' ' -f1)" != "$MACFUSE_SHA256" ]; then
+    mkdir -p "$BUILD"
+    curl -fL --retry 3 -o "$MACFUSE_DMG" "$MACFUSE_URL"
+  fi
 fi
-[ -f "$MACFUSE_DMG" ] || { echo "macFUSE's disk image was not found (set MACFUSE_DMG)" >&2; exit 1; }
+[ -f "$MACFUSE_DMG" ] || { echo "macFUSE's disk image was not found: $MACFUSE_DMG" >&2; exit 1; }
+MACFUSE_GOT="$(shasum -a 256 "$MACFUSE_DMG" | cut -d' ' -f1)"
+if [ "$MACFUSE_GOT" != "$MACFUSE_SHA256" ]; then
+  echo "macFUSE's disk image has checksum $MACFUSE_GOT, expected $MACFUSE_SHA256 (macFUSE $MACFUSE_VERSION)" >&2
+  exit 1
+fi
 MNT="$BUILD/macfuse-image"
 hdiutil detach "$MNT" > /dev/null 2>&1 || true
 rm -rf "$MNT" && mkdir -p "$MNT"

@@ -78,3 +78,18 @@ Found and fixed there:
 Result on the Mini (no macFUSE): 5/5 tests; libfuse in use is the copy in the app; mkltfs and ltfsck work on a file tape, ltfs starts; the programs load only macOS and the app; self-test names the installer; window test 17 passed, 0 failed ("Mount Tape is disabled ... mount prerequisites missing", "Install macFUSE is offered"); screenshot of the Mount tab looked at. From the finished disk image (77.9 MB; 1.0.0 was 53 MB): signature valid, mkltfs formats a file tape, the update check reaches GitHub, the installer package is still signed and notarised by its developer.
 
 Not tried: clicking Install macFUSE and going through the installer (it needs an administrator and a restart), mounting, and a real drive on macOS.
+
+## 2026-12-09: GitHub builders for 88074c6, and one installer version for every build
+
+The macOS fixes were committed as 88074c6 on `release/1.0.1` and pushed. GitHub's Packages run for that commit: all 15 jobs passed (Windows, both AppImages, both .deb packages, the 8 bare-system AppImage checks, macOS Intel and macOS Apple Silicon). The Apple Silicon job was first cancelled for lack of a runner and passed on the re-run.
+
+What the two macOS jobs showed (both builders have macFUSE installed through Homebrew):
+
+- With macFUSE installed: libfuse in use is `/usr/local/lib/libfuse.2.dylib`; mkltfs and ltfsck work on a file tape, ltfs starts.
+- With macFUSE put aside: libfuse in use is the copy in the app; the same core checks pass; the self-test names the installer; window test 17 passed, 0 failed, 16 skipped.
+
+Found there: the two builders carried different installers. The Intel builder's Homebrew gave macFUSE 5.3.3 (14 MB), the Apple Silicon one 5.5.0 (21 MB), because the script took whatever the build machine's Homebrew had. Changed (not committed yet): `build-macos.sh` now downloads one named release (5.5.0) from macFUSE's GitHub releases into the build folder and stops when the SHA-256 is not the expected one; `MACFUSE_DMG` names a local copy to use instead (it is checked the same way), `MACFUSE_VERSION` and `MACFUSE_SHA256` choose another release. Address and checksum are the ones Homebrew's macfuse cask lists for 5.5.0.
+
+Checked on the Intel Mac Mini (no macFUSE): the build downloaded 5.5.0, checksum as expected, the package is signed and notarised by its developer, 5/5 tests, fallback libfuse in use, core checks pass, window test 17 passed, 0 failed, disk image built.
+
+Still not tried: Install macFUSE through the real installer (administrator and restart), mounting and a real drive on macOS, the Apple Silicon MacBook (it was offline).
