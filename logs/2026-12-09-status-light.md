@@ -99,3 +99,19 @@ QT_QPA_PLATFORM=offscreen ./ltfs-gui.exe --screenshots <folder>
 - The amber state on a real drive held by other tape software.
 - Linux with a real drive (the counter file was read for disks only; the test uses a folder standing in for `/sys`).
 - The README pictures in `docs/images` still show the old bottom bar.
+
+## Confirmed by the user (2026-12-09)
+
+"flicker works": harrypm copied to the mounted tape from the 1.0.1 window and saw the light flicker.
+
+Drive commands recorded alongside (one line per second in which the drive got commands; the PC's ltfs process counter):
+
+- Idle: 2 commands every 10 to 30 s.
+- A run of 1 to 2 commands per second for about 10 s (08:55:43 to 08:55:54), cause not traced: under the threshold of more than 6 in a second, so it does not flicker the light.
+- The copy: 6, then 103 and 112 commands in the next two seconds (a small file). Far above the threshold.
+
+Only one small copy was recorded, so the threshold is confirmed for this case, not tuned across file sizes. Reads by another program (Explorer) were not recorded.
+
+## Restore point
+
+Source at `ed31e75` (the tested and pushed commit) as a zip: `dist/restore-points/ltfs-gui-ed31e75-status-light-confirmed.zip` (`dist/` is not tracked by git). A copy of this note is in the AI Notebook.
