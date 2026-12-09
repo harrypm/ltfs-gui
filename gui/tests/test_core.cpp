@@ -4,6 +4,7 @@
 #include "core/Cdb.h"
 #include "core/CopyEngine.h"
 #include "core/Encryption.h"
+#include "core/HashFiles.h"
 #include "core/LogPages.h"
 #include "core/LtfsTools.h"
 #include "core/Mam.h"
@@ -305,6 +306,319 @@ private slots:
         engine.run();
         QCOMPARE(skipped, 3);
         QCOMPARE(copied, 0);
+    }
+
+    void hashFileFormat()
+    {
+        using namespace hashfile;
+        const QByteArray sha = QCryptographicHash::hash("abc", QCryptographicHash::Sha256);
+        const QByteArray md5 = QCryptographicHash::hash("abc", QCryptographicHash::Md5);
+        QCOMPARE(QString::fromLatin1(sha.toHex()), QStringLiteral("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"));
+
+        // what sha256sum writes and reads: "<hex> *<path>", forward slashes
+        const QList<Entry> entries = {{QStringLiteral("a.txt"), sha}, {QStringLiteral("folder/sub/b c.bin"), sha},
+                                      {QString::fromUtf8("folder/\xC3\xA4 \xE6\x97\xA5.mkv"), sha}};
+        const QByteArray text = format(entries);
+        QVERIFY(text.startsWith("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad *a.txt\n"));
+        QVERIFY(!text.contains('\r'));
+        QStringList problems;
+        QList<Entry> back = parse(text, &problems);
+        QVERIFY2(problems.isEmpty(), qPrintable(problems.join(QLatin1Char('|'))));
+        QCOMPARE(back.size(), 3);
+        for (int i = 0; i < 3; ++i) {
+            QCOMPARE(back[i].path, entries[i].path);
+            QCOMPARE(back[i].hash, sha);
+        }
+
+        // a name with a backslash or a line break is escaped as sha256sum does
+        const QList<Entry> odd = {{QStringLiteral("odd\\name\nline"), md5}};
+        const QByteArray oddText = format(odd);
+        QCOMPARE(oddText, QByteArray("\\900150983cd24fb0d6963f7d28e17f72 *odd\\\\name\\nline\n"));
+        back = parse(oddText);
+        QCOMPARE(back.size(), 1);
+        QCOMPARE(back[0].path, odd[0].path);
+
+        // lists of other tools: text mode (two spaces), CRLF, a BOM, comments,
+        // upper-case hex, one space, the BSD form
+        const QByteArray others =
+            "\xEF\xBB\xBF# made elsewhere\r\n"
+            "900150983cd24fb0d6963f7d28e17f72  two spaces.txt\r\n"
+            "900150983CD24FB0D6963F7D28E17F72 one space.txt\r\n"
+            "; a comment\r\n"
+            "\r\n"
+            "SHA256 (bsd style.txt) = ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad\n"
+            "MD5 (sub/with (brackets).txt) = 900150983cd24fb0d6963f7d28e17f72\n"
+            "this is not an entry\n"
+            "abcdef  too short to be a hash\n";
+        problems.clear();
+        back = parse(others, &problems);
+        QCOMPARE(back.size(), 4);
+        QCOMPARE(back[0].path, QStringLiteral("two spaces.txt"));
+        QCOMPARE(back[0].hash, md5);
+        QCOMPARE(back[1].path, QStringLiteral("one space.txt"));
+        QCOMPARE(back[1].hash, md5);
+        QCOMPARE(back[2].path, QStringLiteral("bsd style.txt"));
+        QCOMPARE(back[2].hash, sha);
+        QCOMPARE(back[3].path, QStringLiteral("sub/with (brackets).txt"));
+        QCOMPARE(problems.size(), 2);
+
+        Algorithm a = QCryptographicHash::Sha256;
+        QVERIFY(algorithmFromText(QStringLiteral("SHA-512"), &a));
+        QCOMPARE(a, QCryptographicHash::Sha512);
+        QVERIFY(algorithmFromText(QStringLiteral("md5"), &a));
+        QCOMPARE(a, QCryptographicHash::Md5);
+        QVERIFY(!algorithmFromText(QStringLiteral("crc32"), &a));
+        QVERIFY(algorithmOfHash(sha, &a));
+        QCOMPARE(a, QCryptographicHash::Sha256);
+        QVERIFY(isHashFile(QStringLiteral("Holiday.sha256")));
+        QVERIFY(isHashFile(QStringLiteral("x/y/clip.mkv.MD5")));
+        QVERIFY(!isHashFile(QStringLiteral("clip.mkv")));
+        QCOMPARE(besideName(QStringLiteral("d/clip.mkv"), QCryptographicHash::Sha1), QStringLiteral("d/clip.mkv.sha1"));
+        QCOMPARE(algorithms().first(), QCryptographicHash::Sha256);
+
+        // merged: same path replaced in place, new ones appended
+        const QList<Entry> m = merged({{QStringLiteral("a"), md5}, {QStringLiteral("b"), md5}},
+                                      {{QStringLiteral("b"), sha}, {QStringLiteral("c"), sha}});
+        QCOMPARE(m.size(), 3);
+        QCOMPARE(m[0].hash, md5);
+        QCOMPARE(m[1].path, QStringLiteral("b"));
+        QCOMPARE(m[1].hash, sha);
+        QCOMPARE(m[2].path, QStringLiteral("c"));
+    }
+
+    void copyWritesHashFiles()
+    {
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        const QDir root(tmp.path());
+        auto write = [&root](const QString &rel, const QByteArray &data) {
+            QDir().mkpath(QFileInfo(root.filePath(rel)).absolutePath());
+            QFile f(root.filePath(rel));
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write(data);
+        };
+        auto readAll = [&root](const QString &rel) {
+            QFile f(root.filePath(rel));
+            return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray();
+        };
+        QByteArray big(3 * 1024 * 1024 + 17, Qt::Uninitialized);
+        for (int i = 0; i < big.size(); ++i)
+            big[i] = static_cast<char>(i * 31 + (i >> 9));
+        write(QStringLiteral("src/Holiday/a.txt"), "hello tape");
+        write(QStringLiteral("src/Holiday/sub/b.bin"), big);
+        write(QStringLiteral("src/Holiday/sub/c.txt"), "deep");
+        const QByteArray hashA = QCryptographicHash::hash("hello tape", QCryptographicHash::Sha256);
+        const QByteArray hashB = QCryptographicHash::hash(big, QCryptographicHash::Sha256);
+
+        // one list for the copy, named after the folder copied
+        CopyEngine engine;
+        CopyOptions options;
+        options.blockSize = 1024 * 1024;
+        options.hashFiles = CopyOptions::HashList;
+        engine.configure({root.filePath(QStringLiteral("src/Holiday"))}, root.filePath(QStringLiteral("dst")), options);
+        QCOMPARE(QDir::cleanPath(engine.hashListFile()), QDir::cleanPath(root.filePath(QStringLiteral("dst/Holiday.sha256"))));
+        QString listWritten;
+        int listEntries = -1, copied = -1, failed = -1, skipped = -1;
+        QStringList messages;
+        connect(&engine, &CopyEngine::hashFileWritten, this, [&](const QString &f, int n) { listWritten = f; listEntries = n; });
+        connect(&engine, &CopyEngine::message, this, [&](const QString &t) { messages << t; });
+        connect(&engine, &CopyEngine::finished, this, [&](int c, int f, int s, bool) { copied = c; failed = f; skipped = s; });
+        engine.run();
+        QCOMPARE(copied, 3);
+        QCOMPARE(failed, 0);
+        QCOMPARE(listEntries, 3);
+        QCOMPARE(readAll(QStringLiteral("dst/Holiday.sha256")),
+                 hashA.toHex() + " *Holiday/a.txt\n" + hashB.toHex() + " *Holiday/sub/b.bin\n"
+                     + QCryptographicHash::hash("deep", QCryptographicHash::Sha256).toHex() + " *Holiday/sub/c.txt\n");
+        QVERIFY(!QFile::exists(FileJob::partName(root.filePath(QStringLiteral("dst/Holiday.sha256")))));
+
+        // a second run after one source file changed (its size differs): the
+        // others are skipped and stay in the list, the changed one gets its new hash
+        write(QStringLiteral("src/Holiday/a.txt"), "hello tape, again");
+        listEntries = -1;
+        messages.clear();
+        engine.configure({root.filePath(QStringLiteral("src/Holiday"))}, root.filePath(QStringLiteral("dst")), options);
+        engine.run();
+        QCOMPARE(copied, 1);
+        QCOMPARE(skipped, 2);
+        QCOMPARE(listEntries, 3);
+        QList<hashfile::Entry> entries;
+        QVERIFY(hashfile::read(root.filePath(QStringLiteral("dst/Holiday.sha256")), &entries));
+        QCOMPARE(entries.size(), 3);
+        QCOMPARE(entries[0].path, QStringLiteral("Holiday/a.txt"));
+        QCOMPARE(entries[0].hash, QCryptographicHash::hash("hello tape, again", QCryptographicHash::Sha256));
+        QCOMPARE(entries[1].hash, hashB);
+        QVERIFY2(messages.isEmpty(), qPrintable(messages.join(QLatin1Char('|'))));
+
+        // skipped files that no list knows are said to be missing from it
+        QFile::remove(root.filePath(QStringLiteral("dst/Holiday.sha256")));
+        write(QStringLiteral("src/Holiday/a.txt"), "third");
+        engine.configure({root.filePath(QStringLiteral("src/Holiday"))}, root.filePath(QStringLiteral("dst")), options);
+        engine.run();
+        QCOMPARE(listEntries, 1);
+        QCOMPARE(messages.size(), 1);
+        QVERIFY2(messages.first().startsWith(QStringLiteral("2 skipped file(s) are not in ")), qPrintable(messages.first()));
+
+        // a hash file beside each copy, MD5, several sources
+        CopyEngine each;
+        options.hashFiles = CopyOptions::HashBesideEach;
+        options.hashAlgorithm = QCryptographicHash::Md5;
+        each.configure({root.filePath(QStringLiteral("src/Holiday/a.txt")), root.filePath(QStringLiteral("src/Holiday/sub"))},
+                       root.filePath(QStringLiteral("dst2")), options);
+        QList<CopyResult> results;
+        connect(&each, &CopyEngine::fileFinished, this, [&](int, const CopyResult &r) { results << r; });
+        each.run();
+        QCOMPARE(results.size(), 3);
+        for (const CopyResult &r : results) {
+            QVERIFY2(r.ok, qPrintable(r.error));
+            QVERIFY(r.verified);
+            QCOMPARE(r.hash.size(), 16);
+            QCOMPARE(r.hashFile, r.destination + QStringLiteral(".md5"));
+        }
+        QCOMPARE(readAll(QStringLiteral("dst2/sub/b.bin.md5")), QCryptographicHash::hash(big, QCryptographicHash::Md5).toHex() + " *b.bin\n");
+        QCOMPARE(readAll(QStringLiteral("dst2/a.txt.md5")), QCryptographicHash::hash("third", QCryptographicHash::Md5).toHex() + " *a.txt\n");
+        // copying a folder that holds hash files does not hash those again
+        results.clear();
+        each.configure({root.filePath(QStringLiteral("dst2/sub"))}, root.filePath(QStringLiteral("dst3")), options);
+        each.run();
+        QCOMPARE(results.size(), 4); // b.bin, b.bin.md5, c.txt, c.txt.md5
+        QVERIFY(!QFile::exists(root.filePath(QStringLiteral("dst3/sub/b.bin.md5.md5"))));
+        QVERIFY(QFile::exists(root.filePath(QStringLiteral("dst3/sub/b.bin.md5"))));
+        // a file that is skipped (already there) and has no hash file is named as such
+        QVERIFY(QFile::remove(root.filePath(QStringLiteral("dst3/sub/c.txt.md5"))));
+        QVERIFY(QFile::remove(root.filePath(QStringLiteral("dst2/sub/c.txt.md5"))));
+        QStringList notes;
+        connect(&each, &CopyEngine::message, this, [&](const QString &t) { notes << t; });
+        each.configure({root.filePath(QStringLiteral("dst2/sub"))}, root.filePath(QStringLiteral("dst3")), options);
+        each.run();
+        QCOMPARE(notes.size(), 1);
+        QVERIFY2(notes.first().startsWith(QStringLiteral("1 skipped file(s) have no hash file")), qPrintable(notes.first()));
+    }
+
+    void hashEngineCreatesAndChecks()
+    {
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        const QDir root(tmp.path());
+        auto write = [&root](const QString &rel, const QByteArray &data) {
+            QDir().mkpath(QFileInfo(root.filePath(rel)).absolutePath());
+            QFile f(root.filePath(rel));
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write(data);
+        };
+        auto readAll = [&root](const QString &rel) {
+            QFile f(root.filePath(rel));
+            return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray();
+        };
+        QByteArray big(2 * 1024 * 1024 + 5, Qt::Uninitialized);
+        for (int i = 0; i < big.size(); ++i)
+            big[i] = static_cast<char>(i * 7 + (i >> 11));
+        write(QStringLiteral("tape/a.txt"), "one");
+        write(QStringLiteral("tape/folder/b.bin"), big);
+        write(QStringLiteral("tape/folder/empty.dat"), "");
+        write(QStringLiteral("tape/folder/half.ltfsgui-part"), "unfinished"); // never hashed
+        const QByteArray empty = QCryptographicHash::hash(QByteArray(), QCryptographicHash::Sha256);
+        QCOMPARE(QString::fromLatin1(empty.toHex()), QStringLiteral("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"));
+
+        // one list for a file and a folder; the list is saved somewhere else
+        // (a tape that cannot be written), its paths are relative to the base
+        HashEngine engine;
+        HashOptions options;
+        options.blockSize = 1024 * 1024;
+        options.mode = HashOptions::CreateList;
+        options.baseDir = root.filePath(QStringLiteral("tape"));
+        options.listFile = root.filePath(QStringLiteral("lists/tape.sha256"));
+        QList<HashResult> results;
+        int good = -1, failed = -1, listEntries = -1;
+        QStringList messages;
+        connect(&engine, &HashEngine::fileFinished, this, [&](int, const HashResult &r) { results << r; });
+        connect(&engine, &HashEngine::finished, this, [&](int g, int f, bool) { good = g; failed = f; });
+        connect(&engine, &HashEngine::hashFileWritten, this, [&](const QString &, int n) { listEntries = n; });
+        connect(&engine, &HashEngine::message, this, [&](const QString &t) { messages << t; });
+        engine.configure({root.filePath(QStringLiteral("tape/a.txt")), root.filePath(QStringLiteral("tape/folder"))}, options);
+        QCOMPARE(engine.plan().size(), 3);
+        engine.run();
+        QCOMPARE(good, 3);
+        QCOMPARE(failed, 0);
+        QCOMPARE(listEntries, 3);
+        QVERIFY2(messages.isEmpty(), qPrintable(messages.join(QLatin1Char('|'))));
+        QCOMPARE(readAll(QStringLiteral("lists/tape.sha256")),
+                 QCryptographicHash::hash("one", QCryptographicHash::Sha256).toHex() + " *a.txt\n"
+                     + QCryptographicHash::hash(big, QCryptographicHash::Sha256).toHex() + " *folder/b.bin\n"
+                     + empty.toHex() + " *folder/empty.dat\n");
+        for (const HashResult &r : results) {
+            QCOMPARE(r.state, HashResult::Hashed);
+            QVERIFY(r.readSeconds >= r.seekSeconds);
+        }
+
+        // check: everything matches
+        HashOptions check;
+        check.blockSize = 1024 * 1024;
+        check.mode = HashOptions::Check;
+        check.baseDir = root.filePath(QStringLiteral("tape"));
+        check.listFile = options.listFile;
+        results.clear();
+        engine.configure({}, check);
+        engine.run();
+        QCOMPARE(good, 3);
+        QCOMPARE(failed, 0);
+        for (const HashResult &r : results)
+            QCOMPARE(r.state, HashResult::Match);
+
+        // one byte changed in the big file, one file gone
+        {
+            QFile f(root.filePath(QStringLiteral("tape/folder/b.bin")));
+            QVERIFY(f.open(QIODevice::ReadWrite));
+            QVERIFY(f.seek(big.size() - 3));
+            f.write("X");
+        }
+        QVERIFY(QFile::remove(root.filePath(QStringLiteral("tape/a.txt"))));
+        results.clear();
+        engine.configure({}, check);
+        engine.run();
+        QCOMPARE(good, 1);
+        QCOMPARE(failed, 2);
+        QCOMPARE(results.size(), 3);
+        QCOMPARE(results[0].state, HashResult::Missing);
+        QCOMPARE(results[1].state, HashResult::Differs);
+        QCOMPARE(results[1].expected, QCryptographicHash::hash(big, QCryptographicHash::Sha256));
+        QVERIFY(results[1].hash != results[1].expected);
+        QCOMPARE(results[2].state, HashResult::Match);
+
+        // a hash file beside each file (SHA-1); an own hash file is not hashed again
+        HashOptions each;
+        each.mode = HashOptions::CreateBesideEach;
+        each.algorithm = QCryptographicHash::Sha1;
+        results.clear();
+        engine.configure({root.filePath(QStringLiteral("tape/folder"))}, each);
+        engine.run();
+        QCOMPARE(good, 2);
+        QCOMPARE(failed, 0);
+        QCOMPARE(readAll(QStringLiteral("tape/folder/empty.dat.sha1")), QByteArray("da39a3ee5e6b4b0d3255bfef95601890afd80709 *empty.dat\n"));
+        QCOMPARE(results[0].hashFile, QDir::cleanPath(root.filePath(QStringLiteral("tape/folder/b.bin.sha1"))));
+        results.clear();
+        engine.configure({root.filePath(QStringLiteral("tape/folder"))}, each);
+        engine.run();
+        QCOMPARE(good, 2);
+        QVERIFY(!QFile::exists(root.filePath(QStringLiteral("tape/folder/b.bin.sha1.sha1"))));
+        // such a file checks its neighbour: paths relative to the list's folder
+        HashOptions beside;
+        beside.mode = HashOptions::Check;
+        beside.listFile = root.filePath(QStringLiteral("tape/folder/b.bin.sha1"));
+        results.clear();
+        engine.configure({}, beside);
+        engine.run();
+        QCOMPARE(good, 1);
+        QCOMPARE(results[0].state, HashResult::Match);
+
+        // not a hash list
+        messages.clear();
+        beside.listFile = root.filePath(QStringLiteral("tape/folder/b.bin"));
+        engine.configure({}, beside);
+        engine.run();
+        QCOMPARE(good, 0);
+        QCOMPARE(failed, 1);
+        QCOMPARE(messages.size(), 1);
     }
 
     void cdbLayouts()

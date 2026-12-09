@@ -1,37 +1,20 @@
 #include "core/CopyEngine.h"
 
-#include <QCoreApplication>
+#include "core/HashFiles.h"
+
 #include <QCryptographicHash>
 #include <QDateTime>
 #include <QDir>
-#include <QDirIterator>
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
+#include <QSet>
 #include <QStorageInfo>
 
 namespace ltfsgui {
 
-namespace {
-
-// QStorageInfo::isReadOnly() alone is not proof: on macOS it answers for the
-// sealed system volume even when the folder lives on the writable data volume
-// (/tmp, /Users, ...). So when it says "read-only", really try. Nothing is
-// written on a volume that is read-only, and a writable one is not probed at all.
-bool canCreateIn(const QString &dir)
-{
-    QFile probe(QDir(dir).filePath(QStringLiteral(".ltfsgui-probe-%1").arg(QCoreApplication::applicationPid())));
-    if (!probe.open(QIODevice::WriteOnly))
-        return false;
-    probe.close();
-    probe.remove();
-    return true;
-}
-
-} // namespace
-
 CopyEngine::CopyEngine(QObject *parent)
-    : QObject(parent)
+    : FileJob(parent)
 {
     qRegisterMetaType<ltfsgui::CopyResult>("ltfsgui::CopyResult");
 }
@@ -41,8 +24,21 @@ void CopyEngine::configure(const QStringList &sources, const QString &destinatio
     m_sources = sources;
     m_destination = destinationDir;
     m_options = options;
-    m_cancel = false;
-    m_paused = false;
+    resetControl();
+}
+
+QString CopyEngine::hashListFile() const
+{
+    const QDir dest(m_destination);
+    QString name = m_options.hashListName;
+    if (name.isEmpty()) {
+        // one thing copied: its name; several: the folder they go into
+        name = m_sources.size() == 1 ? QFileInfo(QDir::cleanPath(m_sources.first())).fileName() : dest.dirName();
+        if (name.isEmpty())
+            name = QStringLiteral("checksums"); // a whole drive, or the top folder of one
+        name += QLatin1Char('.') + hashfile::extension(m_options.hashAlgorithm);
+    }
+    return dest.filePath(name);
 }
 
 QList<CopyPlanItem> CopyEngine::plan(QString *error) const
@@ -59,46 +55,13 @@ QList<CopyPlanItem> CopyEngine::plan(QString *error) const
         if (fi.isDir()) {
             const QString base = fi.fileName().isEmpty() ? fi.absoluteFilePath().left(1) : fi.fileName();
             const QDir root(fi.absoluteFilePath());
-            // sorted by path: on tape the files of a folder were usually
-            // written one after another, so this follows the tape too
-            QStringList files;
-            QDirIterator it(fi.absoluteFilePath(), QDir::Files | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot,
-                            QDirIterator::Subdirectories);
-            while (it.hasNext())
-                files << it.next();
-            files.sort(Qt::CaseInsensitive);
-            for (const QString &f : files) {
-                if (f.endsWith(QLatin1String(".ltfsgui-part")))
-                    continue;
+            for (const QString &f : filesUnder(fi.absoluteFilePath()))
                 items << CopyPlanItem{f, dest.filePath(base + QLatin1Char('/') + root.relativeFilePath(f)), QFileInfo(f).size()};
-            }
         } else {
             items << CopyPlanItem{fi.absoluteFilePath(), dest.filePath(fi.fileName()), fi.size()};
         }
     }
     return items;
-}
-
-void CopyEngine::setPaused(bool paused)
-{
-    QMutexLocker lock(&m_pauseMutex);
-    m_paused = paused;
-    if (!paused)
-        m_resume.wakeAll();
-}
-
-void CopyEngine::cancel()
-{
-    m_cancel = true;
-    setPaused(false);
-}
-
-bool CopyEngine::waitWhilePaused()
-{
-    QMutexLocker lock(&m_pauseMutex);
-    while (m_paused && !m_cancel)
-        m_resume.wait(&m_pauseMutex, 500);
-    return !m_cancel;
 }
 
 void CopyEngine::run()
@@ -114,6 +77,10 @@ void CopyEngine::run()
 
     QDir().mkpath(m_destination);
     const QStorageInfo storage(m_destination);
+    // QStorageInfo::isReadOnly() alone is not proof: on macOS it answers for
+    // the sealed system volume even when the folder lives on the writable data
+    // volume (/tmp, /Users, ...). So when it says "read-only", really try.
+    // A writable volume is not probed at all.
     if (storage.isValid() && storage.isReadOnly() && !canCreateIn(m_destination)) {
         emit message(QStringLiteral("%1 is read-only (for example a write-protected or read-only mounted tape): nothing copied.")
                          .arg(QDir::toNativeSeparators(m_destination)));
@@ -128,13 +95,29 @@ void CopyEngine::run()
         return;
     }
 
+    const bool list = m_options.hashFiles == CopyOptions::HashList;
+    const QString listFile = list ? hashListFile() : QString();
+    const QDir dest(m_destination);
+    QList<hashfile::Entry> hashed;
+    QStringList skippedPaths;
+    const QString ownSuffix = QLatin1Char('.') + hashfile::extension(m_options.hashAlgorithm);
+    int skippedWithoutHashFile = 0;
+
     int copied = 0, failed = 0, skipped = 0;
     qint64 done = 0;
     for (int i = 0; i < items.size(); ++i) {
         if (!waitWhilePaused())
             break;
         emit fileStarted(i, items[i].source, items[i].size);
-        const CopyResult r = copyOne(i, items[i], done, total);
+        // the list itself is never overwritten by a file of that name
+        CopyResult r;
+        if (list && QDir::cleanPath(items[i].destination).compare(QDir::cleanPath(listFile), Qt::CaseInsensitive) == 0) {
+            r.source = items[i].source;
+            r.destination = items[i].destination;
+            r.error = QStringLiteral("not copied: this copy's hash list has the same name");
+        } else {
+            r = copyOne(i, items[i], done, total);
+        }
         done += items[i].size;
         if (r.skipped)
             ++skipped;
@@ -142,12 +125,51 @@ void CopyEngine::run()
             ++copied;
         else
             ++failed;
+        if (list && r.skipped)
+            skippedPaths << dest.relativeFilePath(r.destination);
+        else if (list && r.ok)
+            hashed << hashfile::Entry{dest.relativeFilePath(r.destination), r.hash};
+        if (m_options.hashFiles == CopyOptions::HashBesideEach && r.skipped && !r.destination.endsWith(ownSuffix, Qt::CaseInsensitive)
+            && !QFile::exists(hashfile::besideName(r.destination, m_options.hashAlgorithm)))
+            ++skippedWithoutHashFile;
         emit fileFinished(i, r);
         emit progress(done, total, items[i].size, r.bytesPerSecond());
-        if (m_cancel)
+        if (cancelRequested())
             break;
     }
-    emit finished(copied, failed, skipped, m_cancel);
+
+    if (list && !hashed.isEmpty()) {
+        // added to a list that is already there (an earlier, interrupted run)
+        QList<hashfile::Entry> before;
+        if (QFile::exists(listFile)) {
+            QList<hashfile::Entry> found;
+            if (hashfile::read(listFile, &found, nullptr) && !found.isEmpty()
+                && found.first().hash.size() == hashed.first().hash.size())
+                before = found;
+        }
+        const QList<hashfile::Entry> all = hashfile::merged(before, hashed);
+        QString error;
+        if (hashfile::write(listFile, all, &error)) {
+            emit hashFileWritten(listFile, static_cast<int>(all.size()));
+            QSet<QString> listed;
+            for (const hashfile::Entry &e : all)
+                listed.insert(e.path);
+            int unlisted = 0;
+            for (const QString &p : skippedPaths) {
+                if (!listed.contains(p))
+                    ++unlisted;
+            }
+            if (unlisted > 0)
+                emit message(QStringLiteral("%1 skipped file(s) are not in %2: they were already there and were not read.")
+                                 .arg(unlisted).arg(QDir::toNativeSeparators(listFile)));
+        } else {
+            emit message(QStringLiteral("The hash list was not written: %1").arg(error));
+            ++failed;
+        }
+    }
+    if (skippedWithoutHashFile > 0)
+        emit message(QStringLiteral("%1 skipped file(s) have no hash file: they were already there and were not read.").arg(skippedWithoutHashFile));
+    emit finished(copied, failed, skipped, cancelRequested());
 }
 
 CopyResult CopyEngine::copyOne(int index, const CopyPlanItem &item, qint64 doneBefore, qint64 total)
@@ -187,7 +209,7 @@ CopyResult CopyEngine::copyOne(int index, const CopyPlanItem &item, qint64 doneB
         return r;
     }
 
-    QCryptographicHash hash(QCryptographicHash::Sha256);
+    QCryptographicHash hash(m_options.hashAlgorithm);
     QByteArray buffer(m_options.blockSize, Qt::Uninitialized);
     bool first = true;
     qint64 fileDone = 0;
@@ -235,7 +257,7 @@ CopyResult CopyEngine::copyOne(int index, const CopyPlanItem &item, qint64 doneB
         QFile::remove(part);
         return r;
     }
-    r.sha256 = hash.result();
+    r.hash = hash.result();
 
     if (QFile::exists(item.destination) && !QFile::remove(item.destination)) {
         QFile::remove(part);
@@ -257,13 +279,13 @@ CopyResult CopyEngine::copyOne(int index, const CopyPlanItem &item, qint64 doneB
         QElapsedTimer vclock;
         vclock.start();
         QFile check(item.destination);
-        QCryptographicHash vhash(QCryptographicHash::Sha256);
+        QCryptographicHash vhash(m_options.hashAlgorithm);
         if (!check.open(QIODevice::ReadOnly | QIODevice::Unbuffered)) {
             r.error = QStringLiteral("cannot read the copy back: %1").arg(check.errorString());
             return r;
         }
         while (true) {
-            if (m_cancel) {
+            if (cancelRequested()) {
                 r.error = QStringLiteral("cancelled during verification");
                 return r;
             }
@@ -273,11 +295,22 @@ CopyResult CopyEngine::copyOne(int index, const CopyPlanItem &item, qint64 doneB
             vhash.addData(QByteArrayView(buffer.constData(), n));
         }
         r.verifySeconds = vclock.nsecsElapsed() / 1e9;
-        r.verified = vhash.result() == r.sha256;
+        r.verified = vhash.result() == r.hash;
         if (!r.verified) {
             r.error = QStringLiteral("verification failed: the copy reads back different");
             return r;
         }
+    }
+    // a hash file is not given a hash file of its own
+    if (m_options.hashFiles == CopyOptions::HashBesideEach
+        && !item.destination.endsWith(QLatin1Char('.') + hashfile::extension(m_options.hashAlgorithm), Qt::CaseInsensitive)) {
+        const QString beside = hashfile::besideName(item.destination, m_options.hashAlgorithm);
+        QString error;
+        if (!hashfile::write(beside, {hashfile::Entry{QFileInfo(item.destination).fileName(), r.hash}}, &error)) {
+            r.error = QStringLiteral("copied, but its hash file was not written: %1").arg(error);
+            return r;
+        }
+        r.hashFile = beside;
     }
     r.ok = true;
     return r;

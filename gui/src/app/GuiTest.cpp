@@ -1,23 +1,29 @@
 #include "app/GuiTest.h"
 
 #include "app/AppLog.h"
+#include "app/BrowserTab.h"
 #include "app/DriveModel.h"
 #include "app/JobRunner.h"
 #include "app/MainWindow.h"
 #include "app/Theme.h"
 #include "app/Widgets.h"
 
+#include "core/HashFiles.h"
 #include "core/LtfsTools.h"
 #include "core/Platform.h"
 #include "core/SelfTest.h"
 
 #include <QApplication>
 #include <QCheckBox>
+#include <QComboBox>
+#include <QCryptographicHash>
 #include <QDateTime>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QEventLoop>
 #include <QFile>
+#include <QLabel>
+#include <QMenu>
 #include <QMessageBox>
 #include <QMetaMethod>
 #include <QPainter>
@@ -28,6 +34,8 @@
 #include <QTemporaryDir>
 #include <QThread>
 #include <QTimer>
+#include <QTreeView>
+#include <QTreeWidget>
 
 #include <cstdio>
 #include <functional>
@@ -404,6 +412,131 @@ int runGuiTest(MainWindow &window, DriveModel &drives, JobRunner &jobs, const Gu
     t.check(formatButton && formatButton->isEnabled() == tools.hasMkltfs(),
             QStringLiteral("Format Tape is %1 (mkltfs %2)").arg(tools.hasMkltfs() ? QStringLiteral("enabled") : QStringLiteral("disabled"),
                                                                tools.hasMkltfs() ? tools.mkltfs : QStringLiteral("not found")));
+
+    // --- Browser: hash files with a copy, from the Hash buttons, and a check ---
+    // Real files in a temporary folder stand in for the computer and the tape.
+    {
+        BrowserTab *browser = window.browser();
+        QTemporaryDir work;
+        const QDir root(work.path());
+        auto write = [&root](const QString &rel, const QByteArray &data) {
+            QDir().mkpath(QFileInfo(root.filePath(rel)).absolutePath());
+            QFile f(root.filePath(rel));
+            if (f.open(QIODevice::WriteOnly))
+                f.write(data);
+        };
+        auto readAll = [&root](const QString &rel) {
+            QFile f(root.filePath(rel));
+            return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray();
+        };
+        const QByteArray big(300000, 'b');
+        write(QStringLiteral("computer/Holiday/a.txt"), "hello tape");
+        write(QStringLiteral("computer/Holiday/sub/b.bin"), big);
+        QDir().mkpath(root.filePath(QStringLiteral("tape")));
+        const QByteArray hashA = QCryptographicHash::hash("hello tape", QCryptographicHash::Sha256);
+        const QByteArray hashB = QCryptographicHash::hash(big, QCryptographicHash::Sha256);
+
+        auto *left = browser->findChild<QTreeView *>(QStringLiteral("browserComputerView"));
+        auto *hashFiles = browser->findChild<QComboBox *>(QStringLiteral("browserHashFiles"));
+        auto *algorithm = browser->findChild<QComboBox *>(QStringLiteral("browserHashAlgorithm"));
+        auto *copyRight = browser->findChild<QPushButton *>(QStringLiteral("browserCopyRight"));
+        auto *results = browser->findChild<QTreeWidget *>(QStringLiteral("browserResults"));
+        auto *status = browser->findChild<QLabel *>(QStringLiteral("browserStatus"));
+        int hashButtons = 0, hashActions = 0;
+        for (QPushButton *b : browser->findChildren<QPushButton *>()) {
+            if (b->text() != QLatin1String("Hash"))
+                continue;
+            ++hashButtons;
+            if (const QMenu *menu = b->findChild<QMenu *>()) {
+                for (const QAction *a : menu->actions())
+                    hashActions += a->isSeparator() ? 0 : 1;
+            }
+        }
+        const bool found = left && hashFiles && algorithm && copyRight && results && status;
+        t.check(found && hashFiles->count() == 3 && algorithm->count() == 4 && algorithm->currentText() == QLatin1String("SHA-256")
+                    && hashButtons == 2 && hashActions == 6,
+                QStringLiteral("Browser offers hash files with a copy (list, beside each), 4 hashes and a Hash menu on both panes"),
+                QStringLiteral("%1 Hash buttons, %2 menu entries").arg(hashButtons).arg(hashActions));
+        if (found) {
+            auto idle = [&] { return t.waitFor([&] { return !browser->copying(); }, 30000); };
+            auto column = [&](int c) {
+                QStringList texts;
+                for (int i = 0; i < results->topLevelItemCount(); ++i)
+                    texts << results->topLevelItem(i)->text(c);
+                return texts.join(QLatin1Char('|'));
+            };
+            t.takeDialogs();
+            browser->openFolders(root.filePath(QStringLiteral("computer")), root.filePath(QStringLiteral("tape")));
+            // the file list is filled in the background
+            const bool listed = t.waitFor([&] { return left->model()->rowCount(left->rootIndex()) == 1; }, 10000);
+            left->selectAll();
+
+            // a copy with "One hash list for the copy"
+            hashFiles->setCurrentIndex(1);
+            copyRight->click();
+            const bool copied = idle();
+            QList<hashfile::Entry> entries;
+            hashfile::read(root.filePath(QStringLiteral("tape/Holiday.sha256")), &entries);
+            t.check(listed && copied && readAll(QStringLiteral("tape/Holiday/sub/b.bin")) == big && entries.size() == 2
+                        && entries[0].path == QLatin1String("Holiday/a.txt") && entries[0].hash == hashA
+                        && entries[1].path == QLatin1String("Holiday/sub/b.bin") && entries[1].hash == hashB
+                        && status->text().contains(QStringLiteral("Hash list written")),
+                    QStringLiteral("Browser: a copy writes one hash list for what it copied (Holiday.sha256)"), status->text());
+
+            // a copy with "A hash file beside each copy" (SHA-512, everything replaced)
+            hashFiles->setCurrentIndex(2);
+            algorithm->setCurrentIndex(algorithm->findText(QStringLiteral("SHA-512")));
+            write(QStringLiteral("computer/Holiday/a.txt"), "hello tape, again");
+            copyRight->click();
+            const bool copiedEach = idle();
+            t.check(copiedEach && readAll(QStringLiteral("tape/Holiday/a.txt.sha512"))
+                                      == QCryptographicHash::hash("hello tape, again", QCryptographicHash::Sha512).toHex() + " *a.txt\n",
+                    QStringLiteral("Browser: a copy writes a hash file beside each copy (a.txt.sha512)"), status->text());
+            algorithm->setCurrentIndex(0);
+            hashFiles->setCurrentIndex(0);
+
+            // Hash > "Create a hash file beside each selected file", computer side
+            browser->hashSelected(true, HashOptions::CreateBesideEach);
+            const bool hashed = idle();
+            t.check(hashed && readAll(QStringLiteral("computer/Holiday/sub/b.bin.sha256")) == hashB.toHex() + " *b.bin\n"
+                        && column(6) == QLatin1String("hashed, hash file written|hashed, hash file written"),
+                    QStringLiteral("Browser: Hash writes a hash file beside each selected file"), status->text() + QStringLiteral(" [") + column(6) + QLatin1Char(']'));
+
+            // Hash > "Create one hash list for the selection", saved outside the folder hashed
+            const QString list = root.filePath(QStringLiteral("lists/computer.sha256"));
+            browser->hashSelected(true, HashOptions::CreateList, list);
+            const bool listMade = idle();
+            entries.clear();
+            hashfile::read(list, &entries);
+            // a.txt, a.txt.sha256, sub/b.bin, sub/b.bin.sha256
+            t.check(listMade && entries.size() == 4 && entries[0].path == QLatin1String("Holiday/a.txt") && entries[2].hash == hashB,
+                    QStringLiteral("Browser: Hash writes one list for the selection where it is told to"), status->text());
+
+            // Hash > "Check files against a hash list": the copy's own list, kept from the
+            // first copy. a.txt was replaced since, so it differs; b.bin matches.
+            const QStringList before = t.takeDialogs();
+            browser->hashSelected(false, HashOptions::Check, root.filePath(QStringLiteral("tape/Holiday.sha256")));
+            const bool checked = idle();
+            QStringList dialogs;
+            t.waitFor([&] { dialogs += t.takeDialogs(); return !dialogs.isEmpty(); }, 5000);
+            t.check(checked && before.isEmpty() && column(5) == QLatin1String("differs|match") && dialogs.size() == 1
+                        && dialogs.first().contains(QStringLiteral("1 file(s) do not match the hash list")),
+                    QStringLiteral("Browser: a check against a hash list finds the file that changed and says so"),
+                    column(5) + QStringLiteral(" / ") + (before + dialogs).join(QStringLiteral(" | ")));
+
+            // the same check with a list that holds the new hash: all match, no dialog
+            write(QStringLiteral("tape/Holiday.sha256"), hashfile::format({{QStringLiteral("Holiday/a.txt"), QCryptographicHash::hash("hello tape, again", QCryptographicHash::Sha256)},
+                                                                         {QStringLiteral("Holiday/sub/b.bin"), hashB}}));
+            browser->hashSelected(false, HashOptions::Check, root.filePath(QStringLiteral("tape/Holiday.sha256")));
+            const bool checkedAgain = idle();
+            t.pump(500);
+            dialogs = t.takeDialogs();
+            t.check(checkedAgain && column(5) == QLatin1String("match|match") && dialogs.isEmpty()
+                        && status->text().contains(QStringLiteral("2 match the list, 0 do not")),
+                    QStringLiteral("Browser: a check against a hash list passes when every file matches"),
+                    status->text() + (dialogs.isEmpty() ? QString() : QStringLiteral(" / ") + dialogs.join(QStringLiteral(" | "))));
+        }
+    }
 
     // --- drive functions -----------------------------------------------------
     struct DriveAction {

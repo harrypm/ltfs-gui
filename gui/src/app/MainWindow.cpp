@@ -236,7 +236,7 @@ void MainWindow::closeEvent(QCloseEvent *event)
 {
     if (m_browser && m_browser->copying()
         && QMessageBox::question(this, QStringLiteral("Quit"),
-                                 QStringLiteral("A copy is still running. Quit anyway? The file being copied is removed; finished files stay.")) != QMessageBox::Yes) {
+                                 QStringLiteral("A copy or hash job is still running. Quit anyway? A file being copied is removed; finished files stay.")) != QMessageBox::Yes) {
         event->ignore();
         return;
     }

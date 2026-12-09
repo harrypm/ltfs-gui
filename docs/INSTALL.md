@@ -64,7 +64,7 @@ The app writes only its settings and logs outside the folder, in your user profi
 1. Load a cartridge and wait until the status bar names it.
 2. **Mount/Unmount** tab: the drive letter is `T:` unless taken. Tick **Mount read-only** for a tape you only want to read. **Mount Tape**.
 3. Mounting takes a minute or more: the drive positions the tape and LTFS reads the index. Then `T:` is in Explorer under the tape's name. The files have a small x on their icons: they are marked *offline*, which stops Explorer from reading them (and winding the tape) for thumbnails and properties while you browse. Opening or copying a file reads it as usual.
-4. Copy with the **Browser** tab rather than with Explorer where you can: it copies one file at a time, verifies each, and shows the seek and transfer time per file.
+4. Copy with the **Browser** tab rather than with Explorer where you can: it copies one file at a time, verifies each, shows the seek and transfer time per file, and can write hash files (`sha256sum` format) to check the tape with later.
 5. **Unmount Selected** when done and wait for the message that the drive is free. LTFS writes the index to the tape at that moment; do not eject or power off before.
 
 A mounted tape stays mounted when LTFS Manager closes. The status bar and the drive list then say "Mounted by LTFS at T:".

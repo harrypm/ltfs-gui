@@ -7,6 +7,7 @@
 #include "core/CopyEngine.h"
 #include "core/DriverSetup.h"
 #include "core/Encryption.h"
+#include "core/HashFiles.h"
 #include "core/LtfsTools.h"
 #include "core/Platform.h"
 #include "core/ScsiDevice.h"
@@ -112,8 +113,18 @@ LTFS volumes (runs the bundled ltfs / mkltfs / ltfsck)
                                Windows: LTFS Manager's icon and the tape's name for a drive letter in
                                Explorer (replaces e.g. HPE StoreOpen's; --restore puts it back). Administrator
   copy SOURCE... FOLDER [--no-verify] [--overwrite newer|skip|all]
+        [--hash-files list|each] [--hash sha256|sha512|sha1|md5]
                                Copy files/folders on or off a tape, one file at a time, verified,
-                               with each file's seek and transfer time (the Browser tab's copier)
+                               with each file's seek and transfer time (the Browser tab's copier).
+                               --hash-files list: one hash list for the copy in FOLDER (sha256sum
+                               format, added to when it is already there); each: NAME.sha256 beside
+                               every copy
+  hash create SOURCE... (--list FILE | --each) [--hash sha256|sha512|sha1|md5] [--base DIR]
+                               Hash files/folders one file at a time. --list: one list (paths relative
+                               to --base, default the list's folder); --each: NAME.sha256 beside each file
+  hash check LISTFILE [--base DIR]
+                               Read the files a hash list names and compare (sha256sum/md5sum and BSD
+                               style lists; paths relative to --base, default the list's folder)
   format --yes [--serial ABC123] [--name NAME] [--block-size N] [--no-compression] [--force]
   unformat --yes [--force]     Remove the LTFS partitions
   check [--deep] [--salvage]   Check and repair the volume (ltfsck)
@@ -165,6 +176,8 @@ bool parseArgs(const QStringList &argv, Args *args, QString *error)
         {QStringLiteral("--read"), QStringLiteral("read")}, {QStringLiteral("--scope"), QStringLiteral("scope")},
         {QStringLiteral("--algorithm"), QStringLiteral("algorithm")}, {QStringLiteral("--device"), QStringLiteral("device")}, {QStringLiteral("--overwrite"), QStringLiteral("overwrite")},
         {QStringLiteral("--dir"), QStringLiteral("dir")}, {QStringLiteral("--kind"), QStringLiteral("kind")},
+        {QStringLiteral("--hash-files"), QStringLiteral("hash-files")}, {QStringLiteral("--hash"), QStringLiteral("hash")},
+        {QStringLiteral("--list"), QStringLiteral("list")}, {QStringLiteral("--base"), QStringLiteral("base")},
     };
     static const QMap<QString, QString> flagOptions = {
         {QStringLiteral("-y"), QStringLiteral("yes")}, {QStringLiteral("--yes"), QStringLiteral("yes")},
@@ -176,7 +189,7 @@ bool parseArgs(const QStringList &argv, Args *args, QString *error)
         {QStringLiteral("-h"), QStringLiteral("help")}, {QStringLiteral("--help"), QStringLiteral("help")},
         {QStringLiteral("-V"), QStringLiteral("version")}, {QStringLiteral("--version"), QStringLiteral("version")},
         {QStringLiteral("--clear-on-unload"), QStringLiteral("clear-on-unload")}, {QStringLiteral("--background"), QStringLiteral("background")}, {QStringLiteral("--no-verify"), QStringLiteral("no-verify")}, {QStringLiteral("--restore"), QStringLiteral("restore")},
-        {QStringLiteral("--pre"), QStringLiteral("pre")},
+        {QStringLiteral("--pre"), QStringLiteral("pre")}, {QStringLiteral("--each"), QStringLiteral("each")},
     };
     for (int i = 0; i < argv.size(); ++i) {
         QString a = argv[i];
@@ -236,6 +249,7 @@ private:
     int cmdDriver();
     int cmdEncryption();
     int cmdCopy();
+    int cmdHash();
     int cmdDriveIcon();
     int cmdAgent();
     int cmdUpdate();
@@ -795,11 +809,26 @@ int Cli::cmdCopy()
     // copy SOURCE... DESTINATION_FOLDER: the Browser tab's copier
     const QStringList paths = m_args.positional.mid(1);
     if (paths.size() < 2) {
-        warn(QStringLiteral("Usage: copy SOURCE... DESTINATION_FOLDER [--no-verify] [--overwrite newer|skip|all]"));
+        warn(QStringLiteral("Usage: copy SOURCE... DESTINATION_FOLDER [--no-verify] [--overwrite newer|skip|all] "
+                            "[--hash-files list|each] [--hash sha256|sha512|sha1|md5]"));
         return Usage;
     }
     CopyOptions options;
     options.verify = !m_args.flag(QStringLiteral("no-verify"));
+    const QString hashFiles = m_args.value(QStringLiteral("hash-files")).toLower();
+    if (hashFiles == QLatin1String("list"))
+        options.hashFiles = CopyOptions::HashList;
+    else if (hashFiles == QLatin1String("each"))
+        options.hashFiles = CopyOptions::HashBesideEach;
+    else if (!hashFiles.isEmpty()) {
+        warn(QStringLiteral("--hash-files takes list or each"));
+        return Usage;
+    }
+    if (m_args.values.contains(QStringLiteral("hash"))
+        && !hashfile::algorithmFromText(m_args.value(QStringLiteral("hash")), &options.hashAlgorithm)) {
+        warn(QStringLiteral("--hash takes sha256, sha512, sha1 or md5"));
+        return Usage;
+    }
     const QString overwrite = m_args.value(QStringLiteral("overwrite"), QStringLiteral("newer")).toLower();
     if (overwrite == QLatin1String("skip"))
         options.overwrite = CopyOptions::Skip;
@@ -815,6 +844,9 @@ int Cli::cmdCopy()
     QObject::connect(&engine, &CopyEngine::message, [](const QString &t) { warn(t); });
     QObject::connect(&engine, &CopyEngine::planned, [](int files, qint64 bytes) {
         say(QStringLiteral("%1 files, %2 MiB").arg(files).arg(bytes / 1048576.0, 0, 'f', 1));
+    });
+    QObject::connect(&engine, &CopyEngine::hashFileWritten, [](const QString &file, int entries) {
+        say(QStringLiteral("hash list %1 (%2 files)").arg(QDir::toNativeSeparators(file)).arg(entries));
     });
     QObject::connect(&engine, &CopyEngine::fileFinished, [&failedCount](int, const CopyResult &r) {
         if (r.skipped) {
@@ -832,8 +864,89 @@ int Cli::cmdCopy()
                 .arg(r.bytesPerSecond() / 1048576.0, 0, 'f', 1)
                 .arg(r.verified ? QStringLiteral("  verified (%1 s)").arg(r.verifySeconds, 0, 'f', 2) : QString()));
     });
-    QObject::connect(&engine, &CopyEngine::finished, [](int copied, int failed, int skipped, bool) {
+    int failedTotal = 0;
+    QObject::connect(&engine, &CopyEngine::finished, [&failedTotal](int copied, int failed, int skipped, bool) {
+        failedTotal = failed;
         say(QStringLiteral("%1 copied, %2 skipped, %3 failed").arg(copied).arg(skipped).arg(failed));
+    });
+    engine.run();
+    return failedCount || failedTotal ? Failed : Ok;
+}
+
+int Cli::cmdHash()
+{
+    const QString sub = m_args.positional.value(1).toLower();
+    const QStringList paths = m_args.positional.mid(2);
+    HashOptions options;
+    options.baseDir = m_args.value(QStringLiteral("base"));
+    if (!options.baseDir.isEmpty() && !QFileInfo(options.baseDir).isDir()) {
+        warn(QStringLiteral("--base: %1 is not a folder").arg(options.baseDir));
+        return Usage;
+    }
+    if (sub == QLatin1String("create")) {
+        const QString list = m_args.value(QStringLiteral("list"));
+        if (paths.isEmpty() || list.isEmpty() == !m_args.flag(QStringLiteral("each"))) {
+            warn(QStringLiteral("Usage: hash create SOURCE... (--list FILE | --each) [--hash sha256|sha512|sha1|md5] [--base DIR]"));
+            return Usage;
+        }
+        if (m_args.values.contains(QStringLiteral("hash"))
+            && !hashfile::algorithmFromText(m_args.value(QStringLiteral("hash")), &options.algorithm)) {
+            warn(QStringLiteral("--hash takes sha256, sha512, sha1 or md5"));
+            return Usage;
+        }
+        options.mode = list.isEmpty() ? HashOptions::CreateBesideEach : HashOptions::CreateList;
+        options.listFile = list.isEmpty() ? QString() : QFileInfo(list).absoluteFilePath();
+    } else if (sub == QLatin1String("check")) {
+        if (paths.size() != 1) {
+            warn(QStringLiteral("Usage: hash check LISTFILE [--base DIR]"));
+            return Usage;
+        }
+        options.mode = HashOptions::Check;
+        options.listFile = QFileInfo(paths.first()).absoluteFilePath();
+    } else {
+        warn(QStringLiteral("Usage: hash create SOURCE... (--list FILE | --each) [--hash ALG] [--base DIR]\n"
+                            "       hash check LISTFILE [--base DIR]"));
+        return Usage;
+    }
+
+    HashEngine engine;
+    engine.configure(options.mode == HashOptions::Check ? QStringList() : paths, options);
+    QObject::connect(&engine, &HashEngine::message, [](const QString &t) { warn(t); });
+    QObject::connect(&engine, &HashEngine::planned, [](int files, qint64 bytes) {
+        say(QStringLiteral("%1 files, %2 MiB").arg(files).arg(bytes / 1048576.0, 0, 'f', 1));
+    });
+    QObject::connect(&engine, &HashEngine::hashFileWritten, [](const QString &file, int entries) {
+        say(QStringLiteral("hash list %1 (%2 files)").arg(QDir::toNativeSeparators(file)).arg(entries));
+    });
+    QObject::connect(&engine, &HashEngine::fileFinished, [](int, const HashResult &r) {
+        const QString file = QDir::toNativeSeparators(r.file);
+        switch (r.state) {
+        case HashResult::Missing:
+            warn(QStringLiteral("  MISSING  %1").arg(file));
+            return;
+        case HashResult::Differs:
+            warn(QStringLiteral("  DIFFERS  %1  is %2, the list says %3")
+                     .arg(file, QString::fromLatin1(r.hash.toHex()), QString::fromLatin1(r.expected.toHex())));
+            return;
+        case HashResult::Failed:
+            warn(QStringLiteral("  FAILED   %1: %2").arg(file, r.error));
+            return;
+        case HashResult::Hashed:
+        case HashResult::Match:
+            break;
+        }
+        say(QStringLiteral("  %1  %2  %3  %4 MiB  seek %5 s  read %6 s  %7 MiB/s")
+                .arg(r.state == HashResult::Match ? QStringLiteral("match  ") : QStringLiteral("hashed "),
+                     QString::fromLatin1(r.hash.toHex()), file)
+                .arg(r.bytes / 1048576.0, 0, 'f', 1).arg(r.seekSeconds, 0, 'f', 3).arg(r.readSeconds, 0, 'f', 2)
+                .arg(r.bytesPerSecond() / 1048576.0, 0, 'f', 1));
+    });
+    int failedCount = 0;
+    const bool check = options.mode == HashOptions::Check;
+    QObject::connect(&engine, &HashEngine::finished, [&failedCount, check](int good, int failed, bool) {
+        failedCount = failed;
+        say(check ? QStringLiteral("%1 match, %2 differ, are missing or could not be read").arg(good).arg(failed)
+                  : QStringLiteral("%1 hashed, %2 failed").arg(good).arg(failed));
     });
     engine.run();
     return failedCount ? Failed : Ok;
@@ -1292,6 +1405,7 @@ int Cli::run()
     if (cmd == QLatin1String("driver")) return cmdDriver();
     if (cmd == QLatin1String("encryption")) return cmdEncryption();
     if (cmd == QLatin1String("copy")) return cmdCopy();
+    if (cmd == QLatin1String("hash")) return cmdHash();
     if (cmd == QLatin1String("drive-icon")) return cmdDriveIcon();
     if (cmd == QLatin1String("agent")) return cmdAgent();
     if (cmd == QLatin1String("update")) return cmdUpdate();

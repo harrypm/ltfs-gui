@@ -36,7 +36,9 @@ set(CORE_SOURCES
   src/core/DriverSetup.cpp
   src/core/Encryption.cpp
   src/core/BackgroundMounts.cpp
+  src/core/FileJob.cpp
   src/core/CopyEngine.cpp
+  src/core/HashFiles.cpp
   src/core/AgentProtocol.cpp
   src/core/Updater.cpp
   src/core/LtfsTools.cpp
