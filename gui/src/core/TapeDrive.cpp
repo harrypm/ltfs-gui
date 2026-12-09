@@ -324,6 +324,10 @@ bool TapeDrive::isLtfsVolume()
 
 void identifyDrive(DriveInfo &info)
 {
+    // The operating system's name for the drive gives the generation even
+    // when the drive cannot be opened (LTFS has its tape mounted).
+    if (info.ltoGeneration.isEmpty())
+        info.ltoGeneration = ltoGenerationFromProduct(info.product);
     QString error;
     auto drive = TapeDrive::open(info.controlPath, &error);
     if (!drive) {

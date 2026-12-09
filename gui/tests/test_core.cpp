@@ -3,6 +3,7 @@
 
 #include "core/Cdb.h"
 #include "core/CopyEngine.h"
+#include "core/DriveActivity.h"
 #include "core/Encryption.h"
 #include "core/HashFiles.h"
 #include "core/LogPages.h"
@@ -493,6 +494,90 @@ private slots:
         each.run();
         QCOMPARE(notes.size(), 1);
         QVERIFY2(notes.first().startsWith(QStringLiteral("1 skipped file(s) have no hash file")), qPrintable(notes.first()));
+    }
+
+    void driveActivity()
+    {
+        using namespace activity;
+        // sysfs counters
+        bool ok = false;
+        QCOMPARE(parseCounter("0x52483\n", &ok), quint64(0x52483));
+        QVERIFY(ok);
+        QCOMPARE(parseCounter("6699", &ok), quint64(6699));
+        QVERIFY(ok);
+        parseCounter("", &ok);
+        QVERIFY(!ok);
+        parseCounter("n/a", &ok);
+        QVERIFY(!ok);
+
+        // a folder standing in for /sys (Windows has no ':' in file names)
+#ifdef Q_OS_WIN
+        const QString address = QStringLiteral("2_0_5_0");
+#else
+        const QString address = QStringLiteral("2:0:5:0");
+#endif
+        QTemporaryDir sys;
+        const QString device = sys.filePath(QStringLiteral("bus/scsi/devices/") + address);
+        QVERIFY(QDir().mkpath(device));
+        {
+            QFile f(device + QStringLiteral("/iorequest_cnt"));
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write("0x10\n");
+        }
+        const Sample counted = ofScsiAddress(address, sys.path());
+        QVERIFY(counted.valid);
+        QCOMPARE(counted.commands, quint64(16));
+        QVERIFY(!ofScsiAddress(QStringLiteral("9:9:9:9"), sys.path()).valid);
+        QVERIFY(!ofScsiAddress(QStringLiteral("?:0:3:0"), sys.path()).valid); // a Windows address
+        QVERIFY(!ofScsiAddress(QStringLiteral("../../x"), sys.path()).valid);
+        QVERIFY(!ofScsiAddress(QString(), sys.path()).valid);
+
+        // process counters exist on Windows only
+        QVERIFY(!ofProcess(0).valid);
+#ifdef Q_OS_WIN
+        QVERIFY(ofProcess(QCoreApplication::applicationPid()).valid);
+#else
+        QVERIFY(!ofProcess(QCoreApplication::applicationPid()).valid);
+#endif
+
+        // which paths are on a mounted tape
+        QVERIFY(isUnder(QStringLiteral("T:/Films/a.mkv"), QStringLiteral("T:")));
+        QVERIFY(isUnder(QStringLiteral("T:/"), QStringLiteral("T:")));
+        QVERIFY(isUnder(QStringLiteral("T:"), QStringLiteral("T:/")));
+        QVERIFY(!isUnder(QStringLiteral("C:/T:/a"), QStringLiteral("T:")));
+        QVERIFY(isUnder(QStringLiteral("/mnt/tape/a"), QStringLiteral("/mnt/tape")));
+        QVERIFY(isUnder(QStringLiteral("/mnt/tape"), QStringLiteral("/mnt/tape/")));
+        QVERIFY(!isUnder(QStringLiteral("/mnt/tape2/a"), QStringLiteral("/mnt/tape")));
+        QVERIFY(!isUnder(QString(), QStringLiteral("T:")));
+        QVERIFY(!isUnder(QStringLiteral("T:/a"), QString()));
+#ifdef Q_OS_WIN
+        QVERIFY(isUnder(QStringLiteral("t:\\Films"), QStringLiteral("T:")));
+#else
+        QVERIFY(!isUnder(QStringLiteral("/mnt/Tape/a"), QStringLiteral("/mnt/tape")));
+#endif
+
+        // busy means more than 6 commands within a second, and still arriving
+        auto at = [](quint64 commands) {
+            Sample s;
+            s.valid = true;
+            s.commands = commands;
+            return s;
+        };
+        Meter m;
+        QVERIFY(!m.add(at(1000), 0));    // the first sample only sets the start
+        QVERIFY(!m.add(at(1002), 200));  // a free-space question: two commands
+        QVERIFY(!m.add(at(1002), 400));
+        QVERIFY(!m.add(at(1004), 1200)); // and again a second later
+        QVERIFY(!m.add(at(1006), 1400)); // four within a second: still housekeeping
+        QVERIFY(m.add(at(1060), 1600));  // file data: tens of commands
+        QVERIFY(m.add(at(1120), 1800));
+        QVERIFY(m.add(at(1120), 2000));  // nothing new for 0.2 s: still busy
+        QVERIFY(!m.add(at(1120), 2600)); // 0.8 s after the last command: idle
+        QVERIFY(!m.add(Sample(), 2800)); // the counter is gone (unmounted)
+        QVERIFY(!m.add(at(5000), 3000)); // back: a start, not 3880 commands
+        QVERIFY(!m.add(at(20), 3200));   // another process, lower count: a start again
+        QVERIFY(!m.add(at(21), 3400));
+        QVERIFY(m.add(at(60), 3600));
     }
 
     void hashEngineCreatesAndChecks()

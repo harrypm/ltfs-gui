@@ -471,6 +471,17 @@ QCryptographicHash::Algorithm BrowserTab::hashAlgorithm() const
     return static_cast<QCryptographicHash::Algorithm>(m_hashAlgorithm->currentData().toInt());
 }
 
+bool BrowserTab::jobFolders(QString *readsFrom, QString *writesTo) const
+{
+    if (!m_thread || !m_engine || m_engine->isPaused())
+        return false;
+    if (readsFrom)
+        *readsFrom = m_jobReads;
+    if (writesTo)
+        *writesTo = m_jobWrites;
+    return true;
+}
+
 void BrowserTab::beginJob(FileJob *job, const QString &verb, const QString &working)
 {
     m_engine = job;
@@ -587,6 +598,8 @@ void BrowserTab::startCopy(const Pane &from, const Pane &to)
     engine->configure(sources, destination, options);
     m_copyJob = true;
     m_checkJob = false;
+    m_jobReads = panePath(from);
+    m_jobWrites = destination;
     beginJob(engine, QStringLiteral("copy"), QStringLiteral("copying..."));
     const QString hashName = hashfile::algorithmName(options.hashAlgorithm);
     AppLog::log(QStringLiteral("Copy %1 item(s) to %2%3").arg(sources.size()).arg(QDir::toNativeSeparators(destination),
@@ -703,6 +716,8 @@ void BrowserTab::hashSelected(bool computerSide, HashOptions::Mode mode, const Q
     const bool check = mode == HashOptions::Check;
     m_copyJob = false;
     m_checkJob = check;
+    m_jobReads = options.baseDir;
+    m_jobWrites.clear();
     beginJob(engine, check ? QStringLiteral("check") : QStringLiteral("hash"), check ? QStringLiteral("checking...") : QStringLiteral("hashing..."));
     AppLog::log(check ? QStringLiteral("Check files in %1 against %2").arg(QDir::toNativeSeparators(options.baseDir), QDir::toNativeSeparators(options.listFile))
                       : QStringLiteral("Hash %1 item(s) in %2 (%3, %4)").arg(sources.size()).arg(QDir::toNativeSeparators(folder),

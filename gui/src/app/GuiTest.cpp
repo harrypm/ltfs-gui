@@ -5,6 +5,7 @@
 #include "app/DriveModel.h"
 #include "app/JobRunner.h"
 #include "app/MainWindow.h"
+#include "app/StatusLight.h"
 #include "app/Theme.h"
 #include "app/Widgets.h"
 
@@ -412,6 +413,36 @@ int runGuiTest(MainWindow &window, DriveModel &drives, JobRunner &jobs, const Gu
     t.check(formatButton && formatButton->isEnabled() == tools.hasMkltfs(),
             QStringLiteral("Format Tape is %1 (mkltfs %2)").arg(tools.hasMkltfs() ? QStringLiteral("enabled") : QStringLiteral("disabled"),
                                                                tools.hasMkltfs() ? tools.mkltfs : QStringLiteral("not found")));
+
+    // --- bottom bar: the drive light and what it says ---
+    {
+        StatusLight *light = window.statusLight();
+        const DriveInfo *drive = drives.current();
+        const QString said = window.driveStatusText();
+        const QString expected = !drive ? QStringLiteral("No tape drive connected")
+                                        : QStringLiteral("%1 Drive Connected").arg(drive->ltoGeneration.isEmpty() ? QStringLiteral("Tape") : drive->ltoGeneration);
+        const char *stateNames[] = {"off", "green", "amber"};
+        t.check(light && said == expected && (light->state() != StatusLight::Off) == (drive != nullptr),
+                QStringLiteral("bottom bar: the light and the drive text match the drive list"),
+                QStringLiteral("\"%1\", light %2").arg(said, light ? QLatin1String(stateNames[light->state()]) : QLatin1String("missing")));
+        if (drive && !ltfsMountPointOf(*drive).isEmpty()) {
+            // the tape's name follows the mount point: kept out of the test log
+            t.check(light && light->state() == StatusLight::Ok && window.cartridgeStatusText().startsWith(QStringLiteral("Mounted by LTFS at ")),
+                    QStringLiteral("bottom bar: a tape mounted by LTFS shows a green light and where it is mounted"));
+        }
+        const QLabel *version = window.findChild<QLabel *>(QStringLiteral("statusVersion"));
+        t.check(version && version->text() == QStringLiteral(LTFS_GUI_VERSION), QStringLiteral("bottom bar: the version is at the right end"),
+                version ? version->text() : QStringLiteral("missing"));
+
+        // a light of its own, so that a drive working right now does not decide the result
+        StatusLight probe;
+        probe.setState(StatusLight::Ok);
+        const bool before = probe.flickering();
+        probe.pulse(250);
+        const bool during = probe.flickering();
+        t.pump(700);
+        t.check(!before && during && !probe.flickering(), QStringLiteral("drive light flickers on activity and goes steady after it"));
+    }
 
     // --- Browser: hash files with a copy, from the Hash buttons, and a check ---
     // Real files in a temporary folder stand in for the computer and the tape.

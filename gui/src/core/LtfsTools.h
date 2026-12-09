@@ -83,6 +83,9 @@ QList<MountedVolume> listLtfsMounts();
 // Where LTFS has this drive's tape mounted (by LTFS Manager, its agent, or an
 // ltfs started by hand); empty if it is not mounted.
 QString ltfsMountPointOf(const DriveInfo &drive);
+// The ltfs process that has this drive's tape mounted, where it is known
+// (Windows: mounts started by LTFS Manager or its agent); 0 otherwise.
+qint64 ltfsMountPidOf(const DriveInfo &drive);
 // Fills DriveInfo::mountedAt. A drive that could not be opened because LTFS
 // itself has it gets that said plainly, in place of the operating system's
 // "in use by another program".

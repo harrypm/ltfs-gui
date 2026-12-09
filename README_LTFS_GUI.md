@@ -41,7 +41,13 @@ The app talks to drives directly with SCSI commands (pass-through), so it needs 
 - **Settings**: System, Light or Dark theme; a different LTFS core folder; status-bar polling; updates; on Windows also Administrator rights and the Explorer agent.
 - **Log**: everything the app did, also kept in a log file.
 
-The drive chosen at the top of the window is used by every tab. The status bar shows the loaded cartridge (generation, barcode, volume name), checked every 5 seconds while the drive is idle.
+The drive chosen at the top of the window is used by every tab. The status bar at the bottom starts with a drive light and the drive's generation ("LTO-5 Drive Connected"):
+
+- **Green**: the drive is connected and can be used, or LTFS has its tape mounted.
+- **Amber**: the drive is connected but cannot be used from here; the text beside it says why (other tape software has it, no driver, no Administrator rights).
+- **Grey**: no tape drive was found.
+
+The light flickers while the drive works. For a mounted tape that is any program's reading or writing (Explorer, a backup tool, LTFS Manager's own copies) on Windows and Linux, counted from the commands LTFS sends the drive; on macOS only LTFS Manager's own copy and hash jobs are seen. Listing folders does not move the tape and does not flicker the light. Beside the light is the loaded cartridge (generation, barcode, volume name), checked every 5 seconds while the drive is idle, or where its tape is mounted. The right end of the bar shows the version of LTFS Manager.
 
 ## Permissions
 

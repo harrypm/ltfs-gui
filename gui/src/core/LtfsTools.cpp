@@ -259,6 +259,15 @@ QString ltfsMountPointOf(const DriveInfo &drive)
     return {};
 }
 
+qint64 ltfsMountPidOf(const DriveInfo &drive)
+{
+    for (const BackgroundMount &m : bgmount::load()) {
+        if (!m.placeholder && !m.devName.isEmpty() && (m.devName == drive.ltfsDevName || m.devName == drive.controlPath))
+            return m.pid;
+    }
+    return 0;
+}
+
 void markLtfsMounts(QList<DriveInfo> &drives)
 {
     for (DriveInfo &d : drives) {

@@ -29,7 +29,8 @@ public:
     // to sink on the GUI thread, then done(ok).
     void run(const QString &title, const ltfsgui::DriveInfo &drive, Work work, LineSink sink, Done done = {});
     // Status-bar poll: skipped (returns false) if the drive is busy.
-    bool poll(const ltfsgui::DriveInfo &drive, std::function<void(const QString &text, bool loaded)> result);
+    // opened: the drive answered (false: text says why it could not be opened).
+    bool poll(const ltfsgui::DriveInfo &drive, std::function<void(const QString &text, bool loaded, bool opened)> result);
 
     void cancelAll();
     bool busy() const { return m_active > 0; }

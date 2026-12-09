@@ -42,6 +42,7 @@ set(CORE_SOURCES
   src/core/AgentProtocol.cpp
   src/core/Updater.cpp
   src/core/LtfsTools.cpp
+  src/core/DriveActivity.cpp
   src/core/DriveInfo.cpp
   src/core/Platform.cpp
   src/core/SelfTest.cpp
@@ -85,6 +86,7 @@ set(APP_SOURCES
   src/app/Theme.cpp
   src/app/MainWindow.cpp
   src/app/Widgets.cpp
+  src/app/StatusLight.cpp
   src/app/DriverPrompt.cpp
   src/app/DrivesTab.cpp
   src/app/EncryptionTab.cpp

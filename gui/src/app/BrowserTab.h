@@ -30,6 +30,9 @@ public:
     explicit BrowserTab(const AppContext &ctx, QWidget *parent = nullptr);
     ~BrowserTab() override;
     bool copying() const { return m_thread != nullptr; }
+    // True while a copy or hash job is running and not paused; then the
+    // folder it reads from and the folder it writes to (empty: it writes none).
+    bool jobFolders(QString *readsFrom, QString *writesTo) const;
 
     // Show these folders: computer side, tape side (an empty path keeps that side).
     void openFolders(const QString &computer, const QString &tape);
@@ -85,6 +88,8 @@ private:
     bool m_checkJob = false;      // the running hash job checks a list
     QString m_working;            // a queue row's text while its file is read
     QStringList m_jobNotes;       // what the job said besides its per-file results
+    QString m_jobReads;           // the folder the running job reads from
+    QString m_jobWrites;          // the folder it writes to (a copy), or empty
     int m_hashFilesWritten = 0;   // hash files written beside files
     qint64 m_totalBytes = 0;
     int m_totalFiles = 0;

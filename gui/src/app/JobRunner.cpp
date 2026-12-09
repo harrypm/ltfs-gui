@@ -115,12 +115,12 @@ void JobRunner::run(const QString &title, const DriveInfo &drive, Work work, Lin
     });
 }
 
-bool JobRunner::poll(const DriveInfo &drive, std::function<void(const QString &, bool)> result)
+bool JobRunner::poll(const DriveInfo &drive, std::function<void(const QString &, bool, bool)> result)
 {
     if (m_pollInFlight || m_external.contains(drive.controlPath))
         return false;
     if (mounted(drive)) {
-        result(QStringLiteral("Mounted by LTFS"), true);
+        result(QStringLiteral("Mounted by LTFS"), true, true);
         return false;
     }
     m_pollInFlight = true;
@@ -129,20 +129,23 @@ bool JobRunner::poll(const DriveInfo &drive, std::function<void(const QString &,
     m_pool.start([this, path, lock, result] {
         QString text;
         bool loaded = false;
+        bool opened = false;
         bool ran = false;
         if (lock->tryLock()) {
             QString error;
-            if (auto tape = TapeDrive::open(path, &error))
+            if (auto tape = TapeDrive::open(path, &error)) {
+                opened = true;
                 text = diag::cartridgeSummary(*tape, &loaded);
-            else
+            } else {
                 text = error;
+            }
             lock->unlock();
             ran = true;
         }
-        QMetaObject::invokeMethod(this, [this, result, text, loaded, ran] {
+        QMetaObject::invokeMethod(this, [this, result, text, loaded, opened, ran] {
             m_pollInFlight = false;
             if (ran)
-                result(text, loaded);
+                result(text, loaded, opened);
         }, Qt::QueuedConnection);
     });
     return true;

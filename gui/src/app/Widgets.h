@@ -38,6 +38,23 @@ bool writeTextFile(const QString &path, const QString &text, QString *error);
 QString reportText(const QString &title, const QString &device, const QList<ReportSection> &sections, bool html);
 bool writeReportFile(const QString &path, const QString &title, const QString &device, const QList<ReportSection> &sections, QString *error);
 
+// One line of text that is cut short with "..." when there is no room for
+// it, in place of making the window wider. The full text is its tooltip.
+class ElidedLabel : public QLabel {
+    Q_OBJECT
+public:
+    explicit ElidedLabel(const QString &text = QString(), QWidget *parent = nullptr);
+    void setFullText(const QString &text);
+    QString fullText() const { return m_full; }
+    QSize minimumSizeHint() const override;
+
+protected:
+    void paintEvent(QPaintEvent *event) override;
+
+private:
+    QString m_full;
+};
+
 QLabel *makeInfoLabel(const QString &text, QWidget *parent = nullptr);
 QLabel *makeWarningLabel(const QString &text, QWidget *parent = nullptr);
 QWidget *scrollable(QWidget *content);

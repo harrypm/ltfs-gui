@@ -38,7 +38,7 @@ You want to see your drive without an access error, `ltfs`, `mkltfs` and `ltfsck
 
 ## 3. Mount a tape
 
-1. Load the cartridge. The status bar shows its generation, barcode and volume name when the drive is ready.
+1. Load the cartridge. The status bar at the bottom shows a green light with "LTO-5 Drive Connected" (your drive's generation) and, when the drive is ready, the cartridge's generation, barcode and volume name. The light flickers while the drive reads or writes.
 2. **Mount/Unmount** tab. Windows: drive letter `T:`. Linux: a folder under `~/LTFS`. Tick **Mount read-only** if you only want to read.
 3. **Mount Tape**, and give it a minute or more: the drive positions the tape and LTFS reads the index.
 
