@@ -959,6 +959,31 @@ private slots:
                                       0x00, 0x01, 0x00, 0x04, 0x00, 0x00, 0x08, 0x00});
         QVERIFY(describeLogPage(parseLogPage(seq)).contains(QStringLiteral("2.00:1")));
 
+        // without a cartridge the capacities read all ones: said, not shown as 4294967295
+        const QByteArray empty = bytes({0x0C, 0x00, 0x00, 0x08, 0x00, 0x04, 0x00, 0x04, 0xFF, 0xFF, 0xFF, 0xFF});
+        QVERIFY(describeLogPage(parseLogPage(empty)).contains(QStringLiteral("Native capacity BOP to EOD (MB): not available (no cartridge)")));
+
+        // volume statistics: names from parameter 0000h on (SSC-4), text kept as
+        // text, and the per-partition records taken apart
+        const QByteArray vol = bytes({0x17, 0x00, 0x00, 0x2A,
+                                      0x00, 0x00, 0x03, 0x01, 0x01,
+                                      0x00, 0x02, 0x03, 0x03, 0x08, 0x39, 0x94,
+                                      0x00, 0x42, 0x01, 0x06, 'A', 'B', 'C', '1', '2', '3',
+                                      0x00, 0x44, 0x01, 0x04, 'U', '1', '0', '9',
+                                      0x02, 0x02, 0x03, 0x08, 0x07, 0x00, 0x00, 0x00, 0x00, 0x17, 0x58, 0x67});
+        const QString volText = describeLogPage(parseLogPage(vol));
+        QVERIFY2(volText.contains(QStringLiteral("0000  Page valid: 1")), qPrintable(volText));
+        QVERIFY2(volText.contains(QStringLiteral("0002  Total data sets written: 539028")), qPrintable(volText));
+        QVERIFY2(volText.contains(QStringLiteral("0042  Volume barcode: \"ABC123\"")), qPrintable(volText));
+        QVERIFY2(volText.contains(QStringLiteral("0044  Volume license code: \"U109\"")), qPrintable(volText));
+        QVERIFY2(volText.contains(QStringLiteral("0202  Approximate native capacity of partitions (MB): partition 0: 1529959")), qPrintable(volText));
+
+        // device statistics and compression counters have names
+        const QByteArray dev = bytes({0x14, 0x00, 0x00, 0x08, 0x00, 0x0C, 0x03, 0x04, 0x00, 0x00, 0x5D, 0x5C});
+        QVERIFY(describeLogPage(parseLogPage(dev)).contains(QStringLiteral("000C  Lifetime power cycles: 23900")));
+        const QByteArray comp = bytes({0x1B, 0x00, 0x00, 0x06, 0x00, 0x00, 0x03, 0x02, 0x00, 0x89});
+        QVERIFY(describeLogPage(parseLogPage(comp)).contains(QStringLiteral("0000  Read compression ratio (x100): 137")));
+
         QCOMPARE(parseSupportedLogPages(bytes({0x00, 0x00, 0x00, 0x03, 0x00, 0x2E, 0x31})),
                  (QList<uint8_t>{0x00, 0x2E, 0x31}));
     }

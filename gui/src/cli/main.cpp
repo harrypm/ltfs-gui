@@ -458,7 +458,9 @@ int Cli::cmdMam()
             QList<MamAttribute> all;
             const ScsiResult r = t.readAttributes(p, 0, &all);
             if (!r.ok()) {
-                o(QStringLiteral("  READ ATTRIBUTE: %1").arg(r.describe()));
+                o(r.checkCondition() && r.sense.valid && r.sense.asc == 0x3A
+                      ? QStringLiteral("  No cartridge loaded: the cartridge memory is read from the cartridge.")
+                      : QStringLiteral("  READ ATTRIBUTE: %1").arg(r.describe()));
                 return false;
             }
             QMap<uint16_t, MamAttribute> byId;
@@ -507,14 +509,21 @@ int Cli::cmdMam()
             return same;
         });
     }
+    // the cartridge memory is in the cartridge: without one these fail (exit 1), as "mam read" does
+    auto loaded = [](TapeDrive &t, const Reporter &o) {
+        const TapeDrive::Readiness r = t.testUnitReady();
+        if (!r.ready && !r.mediumPresent)
+            o(QStringLiteral("  No cartridge loaded: the cartridge memory is read from the cartridge."));
+        return r.ready || r.mediumPresent;
+    };
     if (sub == QLatin1String("summary"))
-        return withDrive([](TapeDrive &t, const Reporter &o) { diag::mamSummary(t, o); return true; });
+        return withDrive([loaded](TapeDrive &t, const Reporter &o) { if (!loaded(t, o)) return false; diag::mamSummary(t, o); return true; });
     if (sub == QLatin1String("dump"))
-        return withDrive([p](TapeDrive &t, const Reporter &o) { diag::mamDump(t, o, p); return true; });
+        return withDrive([loaded, p](TapeDrive &t, const Reporter &o) { if (!loaded(t, o)) return false; diag::mamDump(t, o, p); return true; });
     if (sub == QLatin1String("space"))
-        return withDrive([](TapeDrive &t, const Reporter &o) { diag::mamSpace(t, o); return true; });
+        return withDrive([loaded](TapeDrive &t, const Reporter &o) { if (!loaded(t, o)) return false; diag::mamSpace(t, o); return true; });
     if (sub == QLatin1String("validate"))
-        return withDrive([](TapeDrive &t, const Reporter &o) { diag::mamValidate(t, o); return true; });
+        return withDrive([loaded](TapeDrive &t, const Reporter &o) { if (!loaded(t, o)) return false; diag::mamValidate(t, o); return true; });
     warn(QStringLiteral("mam needs: read, write, summary, dump, space, validate or attrs"));
     return Usage;
 }

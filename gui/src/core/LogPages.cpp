@@ -170,26 +170,97 @@ QString parameterName(uint8_t page, uint16_t code)
         if (code == 0x0000) return QStringLiteral("Temperature (C)");
         if (code == 0x0001) return QStringLiteral("Reference temperature (C)");
     } else if (page == 0x14) {
+        // SSC-4 Device statistics
         switch (code) {
         case 0x0000: return QStringLiteral("Lifetime volume loads");
         case 0x0001: return QStringLiteral("Lifetime cleaning operations");
         case 0x0002: return QStringLiteral("Lifetime power-on hours");
         case 0x0003: return QStringLiteral("Lifetime medium motion (head) hours");
         case 0x0004: return QStringLiteral("Lifetime metres of tape processed");
+        case 0x0005: return QStringLiteral("Head hours when an incompatible medium was last loaded");
+        case 0x0006: return QStringLiteral("Power-on hours at the last temperature condition");
+        case 0x0007: return QStringLiteral("Power-on hours at the last power consumption condition");
+        case 0x0008: return QStringLiteral("Head hours since the last cleaning");
+        case 0x0009: return QStringLiteral("Head hours since the second to last cleaning");
+        case 0x000A: return QStringLiteral("Head hours since the third to last cleaning");
+        case 0x000B: return QStringLiteral("Power-on hours at the last forced reset or emergency eject");
+        case 0x000C: return QStringLiteral("Lifetime power cycles");
+        case 0x000D: return QStringLiteral("Volume loads since the last parameter reset");
+        case 0x000E: return QStringLiteral("Hard write errors");
+        case 0x000F: return QStringLiteral("Hard read errors");
+        case 0x0010: return QStringLiteral("Duty cycle sample time (ms)");
+        case 0x0011: return QStringLiteral("Read duty cycle (%)");
+        case 0x0012: return QStringLiteral("Write duty cycle (%)");
+        case 0x0013: return QStringLiteral("Activity duty cycle (%)");
+        case 0x0014: return QStringLiteral("Volume not present duty cycle (%)");
+        case 0x0015: return QStringLiteral("Ready duty cycle (%)");
+        case 0x0016: return QStringLiteral("MB received from the host in the sample time");
+        case 0x0017: return QStringLiteral("MB sent to the host in the sample time");
+        case 0x0040: return QStringLiteral("Drive manufacturer's serial number");
+        case 0x0041: return QStringLiteral("Drive serial number");
+        case 0x0080: return QStringLiteral("Medium removal prevented");
+        case 0x0081: return QStringLiteral("Maximum recommended mechanism temperature exceeded");
+        case 0x1000: return QStringLiteral("Head hours for each medium type");
         default: break;
         }
     } else if (page == 0x17) {
+        // SSC-4 Volume statistics: of the cartridge in the drive, or of the
+        // last one after it was taken out
         switch (code) {
-        case 0x0001: return QStringLiteral("Page valid");
-        case 0x0002: return QStringLiteral("Thread count");
-        case 0x0003: return QStringLiteral("Total data sets written");
-        case 0x0004: return QStringLiteral("Total write retries");
-        case 0x0005: return QStringLiteral("Total unrecovered write errors");
-        case 0x0006: return QStringLiteral("Total suspended writes");
-        case 0x0007: return QStringLiteral("Total fatal suspended writes");
-        case 0x0008: return QStringLiteral("Total data sets read");
-        case 0x0009: return QStringLiteral("Total read retries");
-        case 0x000A: return QStringLiteral("Total unrecovered read errors");
+        case 0x0000: return QStringLiteral("Page valid");
+        case 0x0001: return QStringLiteral("Thread count");
+        case 0x0002: return QStringLiteral("Total data sets written");
+        case 0x0003: return QStringLiteral("Total write retries");
+        case 0x0004: return QStringLiteral("Total unrecovered write errors");
+        case 0x0005: return QStringLiteral("Total suspended writes");
+        case 0x0006: return QStringLiteral("Total fatal suspended writes");
+        case 0x0007: return QStringLiteral("Total data sets read");
+        case 0x0008: return QStringLiteral("Total read retries");
+        case 0x0009: return QStringLiteral("Total unrecovered read errors");
+        case 0x000C: return QStringLiteral("Last mount unrecovered write errors");
+        case 0x000D: return QStringLiteral("Last mount unrecovered read errors");
+        case 0x000E: return QStringLiteral("Last mount MB written");
+        case 0x000F: return QStringLiteral("Last mount MB read");
+        case 0x0010: return QStringLiteral("Lifetime MB written");
+        case 0x0011: return QStringLiteral("Lifetime MB read");
+        case 0x0012: return QStringLiteral("Last load write compression ratio (x100)");
+        case 0x0013: return QStringLiteral("Last load read compression ratio (x100)");
+        case 0x0014: return QStringLiteral("Medium mount time (ms)");
+        case 0x0015: return QStringLiteral("Medium ready time (ms)");
+        case 0x0016: return QStringLiteral("Total native capacity (MB)");
+        case 0x0017: return QStringLiteral("Total used native capacity (MB)");
+        case 0x0040: return QStringLiteral("Volume serial number");
+        case 0x0041: return QStringLiteral("Tape lot identifier");
+        case 0x0042: return QStringLiteral("Volume barcode");
+        case 0x0043: return QStringLiteral("Volume manufacturer");
+        case 0x0044: return QStringLiteral("Volume license code");
+        case 0x0045: return QStringLiteral("Volume personality");
+        case 0x0080: return QStringLiteral("Write protect");
+        case 0x0081: return QStringLiteral("WORM");
+        case 0x0082: return QStringLiteral("Maximum recommended tape path temperature exceeded");
+        case 0x0101: return QStringLiteral("Beginning of medium passes");
+        case 0x0102: return QStringLiteral("Middle of tape passes");
+        case 0x0200: return QStringLiteral("First encrypted logical object");
+        case 0x0201: return QStringLiteral("First unencrypted logical object after the first encrypted one");
+        case 0x0202: return QStringLiteral("Approximate native capacity of partitions (MB)");
+        case 0x0203: return QStringLiteral("Approximate used native capacity of partitions (MB)");
+        case 0x0204: return QStringLiteral("Approximate remaining native capacity to early warning (MB)");
+        default: break;
+        }
+    } else if (page == 0x1B || page == 0x32) {
+        // SSC-4 Data compression; 32h is the older vendor page with the same counters
+        switch (code) {
+        case 0x0000: return QStringLiteral("Read compression ratio (x100)");
+        case 0x0001: return QStringLiteral("Write compression ratio (x100)");
+        case 0x0002: return QStringLiteral("MB sent to the host");
+        case 0x0003: return QStringLiteral("Bytes sent to the host (beyond the MB)");
+        case 0x0004: return QStringLiteral("MB read from the medium");
+        case 0x0005: return QStringLiteral("Bytes read from the medium (beyond the MB)");
+        case 0x0006: return QStringLiteral("MB received from the host");
+        case 0x0007: return QStringLiteral("Bytes received from the host (beyond the MB)");
+        case 0x0008: return QStringLiteral("MB written to the medium");
+        case 0x0009: return QStringLiteral("Bytes written to the medium (beyond the MB)");
+        case 0x0100: return QStringLiteral("Data compression enabled");
         default: break;
         }
     } else if (page == 0x31) {
@@ -204,22 +275,74 @@ QString parameterName(uint8_t page, uint16_t code)
     return {};
 }
 
+// Parameters that hold text even when short enough to pass for a number.
+bool isTextParameter(uint8_t page, uint16_t code)
+{
+    return (page == 0x14 && (code == 0x0040 || code == 0x0041)) || (page == 0x17 && code >= 0x0040 && code <= 0x0045);
+}
+
+bool allBytes(const QByteArray &value, uint8_t byte)
+{
+    if (value.isEmpty())
+        return false;
+    for (char c : value) {
+        if (static_cast<uint8_t>(c) != byte)
+            return false;
+    }
+    return true;
+}
+
+// Volume statistics 0202h-0204h: one record per partition
+// (length, reserved, partition number, counter).
+QString partitionRecords(const QByteArray &value)
+{
+    QStringList parts;
+    int pos = 0;
+    while (pos < value.size()) {
+        const int length = static_cast<uint8_t>(value.at(pos));
+        if (length < 4 || pos + 1 + length > value.size())
+            return {};
+        const uint64_t partition = readBE(value, pos + 2, 2);
+        const QByteArray counter = value.mid(pos + 4, length - 3);
+        parts << QStringLiteral("partition %1: %2")
+                     .arg(partition)
+                     .arg(allBytes(counter, 0xFF) ? QStringLiteral("not available") : number(readBE(counter, 0, qMin<int>(counter.size(), 8))));
+        pos += 1 + length;
+    }
+    return parts.join(QStringLiteral(", "));
+}
+
 QString valueText(uint8_t page, const LogParameter &p)
 {
     if (page == 0x0D && p.value.size() >= 2) {
         const uint8_t t = static_cast<uint8_t>(p.value.at(1));
         return t == 0xFF ? QStringLiteral("not available") : QString::number(t);
     }
-    if (p.value.size() <= 8 && !p.value.isEmpty())
-        return number(p.asUnsigned());
+    // the capacities of the sequential-access page read all ones without a cartridge
+    if (page == 0x0C && p.code >= 0x0004 && p.code <= 0x0008 && p.value.size() >= 4 && allBytes(p.value, 0xFF))
+        return QStringLiteral("not available (no cartridge)");
+    if (page == 0x17 && p.code >= 0x0202 && p.code <= 0x0204) {
+        const QString records = partitionRecords(p.value);
+        if (!records.isEmpty())
+            return records;
+    }
     bool printable = !p.value.isEmpty();
+    bool anyCharacter = false;
     for (char c : p.value) {
         const uint8_t b = static_cast<uint8_t>(c);
         if ((b < 0x20 || b > 0x7E) && b != 0)
             printable = false;
+        anyCharacter = anyCharacter || b > 0x20;
     }
-    if (printable)
-        return QStringLiteral("\"%1\"").arg(QString::fromLatin1(p.value).trimmed().remove(QChar('\0')));
+    const bool text = printable && anyCharacter && (p.value.size() > 8 || isTextParameter(page, p.code));
+    if (text)
+        return QStringLiteral("\"%1\"").arg(QString::fromLatin1(p.value).remove(QChar('\0')).trimmed());
+    if (isTextParameter(page, p.code) && !anyCharacter)
+        return QStringLiteral("(empty)");
+    if (p.value.size() <= 8 && !p.value.isEmpty())
+        return number(p.asUnsigned());
+    if (allBytes(p.value, 0x00))
+        return QStringLiteral("0");
     return hexBytes(p.value.left(48)) + (p.value.size() > 48 ? QStringLiteral(" ...") : QString());
 }
 

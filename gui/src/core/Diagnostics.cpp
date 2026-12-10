@@ -16,6 +16,11 @@ QString hex2(unsigned v) { return QStringLiteral("%1h").arg(v, 2, 16, QLatin1Cha
 
 void result(const Reporter &out, const QString &what, const ScsiResult &r)
 {
+    // "medium not present" in plain words: the usual reason a readout is empty
+    if (r.checkCondition() && r.sense.valid && r.sense.asc == 0x3A) {
+        out(QStringLiteral("  No cartridge loaded: %1 needs one in the drive.").arg(what));
+        return;
+    }
     out(QStringLiteral("  %1: %2").arg(what, r.ok() ? QStringLiteral("OK") : r.describe()));
 }
 
@@ -242,7 +247,10 @@ void errorStatistics(TapeDrive &drive, const Reporter &out)
         LogPage page;
         const ScsiResult r = drive.logSense(p, &page);
         out(QStringLiteral("\n  %1 (page %2)").arg(logPageName(p), hex2(p)));
-        out(r.ok() ? describeLogPage(page) : QStringLiteral("    not available: %1").arg(r.describe()));
+        // ILLEGAL REQUEST: the drive does not have this page (it is not in its list)
+        out(r.ok() ? describeLogPage(page)
+                   : r.checkCondition() && r.sense.valid && r.sense.senseKey == 0x05 ? QStringLiteral("    not supported by this drive")
+                                                                                       : QStringLiteral("    not available: %1").arg(r.describe()));
     }
 }
 
