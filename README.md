@@ -26,7 +26,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/images/ltfs-manager-browser.png" alt="LTFS Manager on Windows: the Browser tab, a project folder on the computer side and the same files on a mounted LTFS tape, with the tape-safe copier below" width="900">
+  <img src="docs/images/ltfs-manager-browser.png" alt="LTFS Manager on Windows: the Browser tab, a project folder on the computer side and the same files on a mounted LTFS tape, with the tape-safe copier and its hash-file options below, and the drive light in the bottom bar" width="900">
 </p>
 
 ---
@@ -60,7 +60,7 @@ Each release has these packages and a `SHA256SUMS.txt` with their checksums. Bui
 | <img src="docs/images/ltfs-manager-format.png" alt="Format and Check tab" width="440"><br>**Format & Check**: `mkltfs`, unformat, `ltfsck` check, deep recovery and rollback | <img src="docs/images/ltfs-manager-mam.png" alt="MAM tab" width="440"><br>**MAM**: read and write cartridge memory attributes, summaries and reports |
 | <img src="docs/images/ltfs-manager-diagnostics.png" alt="Diagnostics tab" width="440"><br>**Diagnostics**: drive and tape status, log pages, error counters, seek and read/write tests | <img src="docs/images/ltfs-manager-settings.png" alt="Settings tab" width="440"><br>**Settings**: theme, LTFS core folder, Administrator rights, the Explorer agent, updates |
 
-The pictures show the Windows build in its dark theme, with a simulated tape (LTFS's file backend) mounted at `X:` as demo content. They are made with `ltfs-gui --screenshots <folder>`, which saves every tab in the light and the dark theme.
+The pictures show LTFS Manager 1.0.1 on Windows in its dark theme, with a simulated tape (LTFS's file backend) mounted at `X:` as demo content; its files were put there with LTFS Manager's own verified copy and a hash list. The bottom bar shows the drive light (green: connected; it flickers while the tape is read or written) and the drive's generation. They are made with `ltfs-gui --screenshots <folder>`, which saves every tab in the light and the dark theme.
 
 ## Documentation
 

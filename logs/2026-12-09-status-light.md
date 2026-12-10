@@ -115,3 +115,10 @@ Only one small copy was recorded, so the threshold is confirmed for this case, n
 ## Restore point
 
 Source at `ed31e75` (the tested and pushed commit) as a zip: `dist/restore-points/ltfs-gui-ed31e75-status-light-confirmed.zip` (`dist/` is not tracked by git). A copy of this note is in the AI Notebook.
+
+## 2026-12-10: 1.0.1 released, README pictures
+
+- "commit push and trigger a release": tag `gui-v1.0.1` on `4f3637d`; the Release workflow built all packages (every job green) into a draft. Two duplicate branch Packages runs were cancelled.
+- "fix the gh release downloads": nothing was broken in the files (all 8 downloaded with `gh` match `SHA256SUMS.txt`); they returned 404 only because the release was still a draft.
+- "publish and mirror misrc gui downloads style": release notes rewritten in MISRC GUI's layout (Highlights, a Downloads table of platform by x86_64 / arm64 with direct links, What's Changed, Full Changelog), then published as Latest. Anonymous downloads return 200. File names kept: the in-app updater finds packages by their name endings.
+- "update demo tab screnshots on readme": the seven `docs/images` pictures retaken with the 1.0.1 build (dark theme, `--screenshots`, offscreen) on the same demo scene as before: a `subst` drive with a demo project folder and the 1.0.1 package, a simulated tape "Archive 2024" (file backend) mounted at X:, filled with `ltfs-gui-cli copy ... --hash-files list`. They show the Hash row and buttons, the drive light and "LTO-5 Drive Connected", and the version in the bottom bar. Every picture was looked at before use. The bottom bar and the Settings tab also show the real drive's mounted tape label, as the earlier pictures did.
