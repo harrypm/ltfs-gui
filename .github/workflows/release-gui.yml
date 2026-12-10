@@ -65,7 +65,7 @@ jobs:
           notes="LTFS Manager $version with its LTFS core, for Windows, Linux and macOS.
 
           - Windows x64: the setup program, or the portable zip.
-          - Linux: the AppImage (x86_64 or aarch64, any distribution with glibc 2.35 or newer), or the .deb for Ubuntu 24.04 / Debian 13.
+          - Linux: the AppImage (x86_64 or aarch64, any distribution with glibc 2.36 or newer), or the .deb for Ubuntu 24.04 / Debian 13.
           - macOS: the disk image for Apple Silicon (arm64) or Intel (x86_64). Mounting needs macFUSE.
 
           SHA-256 of every file: SHA256SUMS.txt (LTFS Manager's own updater checks its download against GitHub's digest of the file)."
