@@ -12,6 +12,8 @@
 #include "core/Platform.h"
 #include "core/ScsiDevice.h"
 #include "core/SelfTest.h"
+#include "core/ShellMenu.h"
+#include "core/TapeEject.h"
 #include "core/Updater.h"
 
 #include <QCoreApplication>
@@ -20,6 +22,7 @@
 #include <QEventLoop>
 #include <QFile>
 #include <QFileInfo>
+#include <QSettings>
 #include <QJsonObject>
 #include <QMap>
 #include <QProcess>
@@ -109,6 +112,9 @@ LTFS volumes (runs the bundled ltfs / mkltfs / ltfsck)
   agent mount [--ro] [--sync S] [-o OPTS] | unmount | eject | auto on|off
   agent install | uninstall | start | stop
                                install: start it at every logon (Administrator)
+  shell-menu [status|install|remove]
+                               "Eject Tape" in the right-click menu of Explorer (Windows) or of the
+                               file managers present (Linux), running LTFS Manager next to this program
   drive-icon [LETTER] [--restore]
                                Windows: LTFS Manager's icon and the tape's name for a drive letter in
                                Explorer (replaces e.g. HPE StoreOpen's; --restore puts it back). Administrator
@@ -251,6 +257,7 @@ private:
     int cmdCopy();
     int cmdHash();
     int cmdDriveIcon();
+    int cmdShellMenu();
     int cmdAgent();
     int cmdUpdate();
     int cmdMounts();
@@ -786,6 +793,51 @@ int Cli::cmdAgent()
                  reply.value(QStringLiteral("barcode")).toString(),
                  reply.value(QStringLiteral("autoMount")).toBool() ? QStringLiteral("on") : QStringLiteral("off")));
     return Ok;
+}
+
+int Cli::cmdShellMenu()
+{
+    // shell-menu [status|install|remove]: the file manager's "Eject Tape"
+    const QString sub = m_args.positional.value(1, QStringLiteral("status"));
+    if (!shellmenu::installable()) {
+        say(QStringLiteral("macOS: \"Eject Tape\" is a Finder service of LTFS Manager itself (select the tape, then Services)."));
+        return Ok;
+    }
+    if (sub == QLatin1String("status")) {
+        say(shellmenu::installed() ? QStringLiteral("\"Eject Tape\" is in the right-click menu.")
+                                   : QStringLiteral("\"Eject Tape\" is not in the right-click menu."));
+        return Ok;
+    }
+    QString message;
+    bool ok = false;
+    if (sub == QLatin1String("install")) {
+        // the GUI next to this program, or the AppImage this runs from
+        QString program = qEnvironmentVariable("APPIMAGE");
+        if (program.isEmpty() || !QFileInfo::exists(program)) {
+#ifdef Q_OS_WIN
+            program = QDir::toNativeSeparators(QCoreApplication::applicationDirPath() + QStringLiteral("/ltfs-gui.exe"));
+#else
+            program = QCoreApplication::applicationDirPath() + QStringLiteral("/ltfs-gui");
+#endif
+        }
+        if (!QFileInfo::exists(program)) {
+            warn(QStringLiteral("%1 not found: shell-menu install registers the LTFS Manager next to ltfs-gui-cli.").arg(program));
+            return Failed;
+        }
+        QStringList points;
+        for (const tapeeject::Mount &m : tapeeject::currentMounts())
+            points << m.mountPoint;
+        ok = shellmenu::install(program, points, &message);
+        QSettings().setValue(QStringLiteral("shellMenu"), true);
+    } else if (sub == QLatin1String("remove")) {
+        ok = shellmenu::remove(&message);
+        QSettings().setValue(QStringLiteral("shellMenu"), false);
+    } else {
+        warn(QStringLiteral("shell-menu needs: status, install or remove"));
+        return Usage;
+    }
+    (ok ? say : warn)(message);
+    return ok ? Ok : Failed;
 }
 
 int Cli::cmdDriveIcon()
@@ -1407,6 +1459,7 @@ int Cli::run()
     if (cmd == QLatin1String("copy")) return cmdCopy();
     if (cmd == QLatin1String("hash")) return cmdHash();
     if (cmd == QLatin1String("drive-icon")) return cmdDriveIcon();
+    if (cmd == QLatin1String("shell-menu")) return cmdShellMenu();
     if (cmd == QLatin1String("agent")) return cmdAgent();
     if (cmd == QLatin1String("update")) return cmdUpdate();
     if (cmd == QLatin1String("mounts")) return cmdMounts();

@@ -6,6 +6,8 @@
 #include "core/LtfsTools.h"
 #include "core/AgentProtocol.h"
 #include "core/Platform.h"
+#include "core/ShellMenu.h"
+#include "core/TapeEject.h"
 
 #include <QApplication>
 #include <QButtonGroup>
@@ -90,6 +92,47 @@ SettingsTab::SettingsTab(QWidget *parent)
                                          "Never while LTFS has it mounted."));
     pl->addWidget(m_polling);
     layout->addWidget(pollBox);
+
+    // "Eject Tape" in the system's file manager
+    auto *menuBox = new QGroupBox(QStringLiteral("Right-click menu"));
+    auto *ml = new QVBoxLayout(menuBox);
+#if defined(Q_OS_MACOS)
+    ml->addWidget(makeInfoLabel(QStringLiteral(
+        "Finder: select a mounted tape (on the desktop or under Locations), then right-click > Services > Eject Tape. "
+        "LTFS Manager unmounts it (LTFS writes its index first); press the drive's eject button after that. "
+        "System Settings > Keyboard > Keyboard Shortcuts > Services turns the item on or off.")));
+#else
+#ifdef Q_OS_WIN
+    const QString where = QStringLiteral("Explorer");
+    const QString how = QStringLiteral("Right-click the tape's drive letter in Explorer.");
+#else
+    const QString where = QStringLiteral("the file manager");
+    const QString how = QStringLiteral("Files (Nautilus) shows it on the tape itself when nautilus-python is installed, else under Scripts; "
+                                       "Dolphin, Nemo and Thunar show it on folders, and Caja under Scripts.");
+#endif
+    auto *shellMenu = new QCheckBox(QStringLiteral("\"Eject Tape\" in the right-click menu of %1").arg(where));
+    shellMenu->setObjectName(QStringLiteral("settingsShellMenu"));
+    shellMenu->setChecked(QSettings().value(QStringLiteral("shellMenu"), true).toBool());
+    shellMenu->setToolTip(QStringLiteral("Unmounts the tape (LTFS writes its index first) and ejects the cartridge, in a small window."));
+    ml->addWidget(shellMenu);
+    auto *menuState = makeInfoLabel(how);
+    ml->addWidget(menuState);
+    connect(shellMenu, &QCheckBox::toggled, this, [menuState, how](bool on) {
+        QSettings().setValue(QStringLiteral("shellMenu"), on);
+        QString message;
+        if (on) {
+            QStringList points;
+            for (const tapeeject::Mount &m : tapeeject::currentMounts())
+                points << m.mountPoint;
+            shellmenu::install(shellmenu::thisProgram(), points, &message);
+        } else {
+            shellmenu::remove(&message);
+        }
+        menuState->setText(on ? message + QLatin1Char(' ') + how : message);
+        AppLog::log(QStringLiteral("Right-click menu: %1").arg(message));
+    });
+#endif
+    layout->addWidget(menuBox);
 
 #ifdef Q_OS_WIN
     auto *adminBox = new QGroupBox(QStringLiteral("Administrator rights"));

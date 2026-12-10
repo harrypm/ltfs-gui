@@ -54,6 +54,8 @@ To be able to check the tape later, choose **Hash files: One hash list for the c
 
 **Unmount Selected**, then wait for the message that the drive is free. LTFS writes the index to tape at unmount: do not eject the cartridge or switch the drive off before that.
 
+Or from the file manager: right-click the tape > **Eject Tape** (Windows: the drive letter in Explorer; macOS: Finder > Services > Eject Tape; Linux: Files, Dolphin, Nemo, Caja or Thunar). It unmounts, waits for the index, and ejects the cartridge (on macOS press the drive's eject button afterwards).
+
 ## A new tape
 
 **Format & Check** > **Format Tape** writes an empty LTFS volume. It takes a tape serial (six characters, normally the first six of the barcode label) and a volume name. Formatting erases the cartridge.

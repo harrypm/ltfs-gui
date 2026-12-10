@@ -4,6 +4,8 @@
 #include "core/Cdb.h"
 #include "core/CopyEngine.h"
 #include "core/DriveActivity.h"
+#include "core/ShellMenu.h"
+#include "core/TapeEject.h"
 #include "core/Encryption.h"
 #include "core/HashFiles.h"
 #include "core/LogPages.h"
@@ -578,6 +580,96 @@ private slots:
         QVERIFY(!m.add(at(20), 3200));   // another process, lower count: a start again
         QVERIFY(!m.add(at(21), 3400));
         QVERIFY(m.add(at(60), 3600));
+    }
+
+    void ejectTapeMenu()
+    {
+        using namespace shellmenu;
+        // Explorer: one test per drive letter, nothing for folder mount points
+        QCOMPARE(appliesTo({QStringLiteral("T:")}), QStringLiteral("System.ItemPathDisplay:=\"T:\\\""));
+        QCOMPARE(appliesTo({QStringLiteral("t:/"), QStringLiteral("X:\\"), QStringLiteral("T:"), QStringLiteral("C:/tapes/a")}),
+                 QStringLiteral("System.ItemPathDisplay:=\"T:\\\" OR System.ItemPathDisplay:=\"X:\\\""));
+        QVERIFY(appliesTo({}).contains(QLatin1String("LTFS-no-tape-mounted")));
+        QVERIFY(appliesTo({QStringLiteral("/mnt/tape")}).contains(QLatin1String("LTFS-no-tape-mounted")));
+
+        // quoting of the program path
+        QCOMPARE(shellQuote(QStringLiteral("/opt/LTFS Manager/ltfs-gui")), QStringLiteral("'/opt/LTFS Manager/ltfs-gui'"));
+        QCOMPARE(shellQuote(QStringLiteral("/a/it's")), QStringLiteral("'/a/it'\\''s'"));
+        QCOMPARE(desktopExecQuote(QStringLiteral("/home/u/My Apps/LTFS.AppImage")), QStringLiteral("\"/home/u/My Apps/LTFS.AppImage\""));
+        // $ and " get a backslash, which the .desktop string form writes twice
+        QCOMPARE(desktopExecQuote(QStringLiteral("/a/$x\"y")), QStringLiteral("\"/a/\\\\$x\\\\\"y\""));
+
+        // Linux files: only for the file managers present
+        LinuxTargets t;
+        t.dataHome = QStringLiteral("/home/u/.local/share");
+        t.configHome = QStringLiteral("/home/u/.config");
+        QVERIFY(linuxFiles(QStringLiteral("/usr/bin/ltfs-gui"), t).isEmpty());
+        t.dolphin = t.nautilus = t.nemo = t.caja = true;
+        QList<File> files = linuxFiles(QStringLiteral("/home/u/LTFS Manager.AppImage"), t);
+        QStringList paths;
+        for (const File &f : files)
+            paths << f.path;
+        QVERIFY(paths.contains(QStringLiteral("/home/u/.local/share/kio/servicemenus/ltfs-manager-eject-tape.desktop")));
+        QVERIFY(paths.contains(QStringLiteral("/home/u/.local/share/kservices5/ServiceMenus/ltfs-manager-eject-tape.desktop")));
+        QVERIFY(paths.contains(QStringLiteral("/home/u/.local/share/nemo/actions/ltfs-manager-eject-tape.nemo_action")));
+        QVERIFY(paths.contains(QStringLiteral("/home/u/.local/share/nautilus/scripts/Eject Tape")));
+        QVERIFY(paths.contains(QStringLiteral("/home/u/.config/caja/scripts/Eject Tape")));
+        for (const File &f : files) {
+            QVERIFY2(f.content.contains("Eject Tape"), qPrintable(f.path));
+            if (f.path.endsWith(QLatin1String(".desktop")))
+                QVERIFY(f.content.contains("Exec=\"/home/u/LTFS Manager.AppImage\" --eject-tape %f\n"));
+            if (f.path.endsWith(QLatin1String(".nemo_action")))
+                QVERIFY(f.content.contains("Exec='/home/u/LTFS Manager.AppImage' --eject-tape %F\n"));
+            if (f.path.endsWith(QLatin1String("/Eject Tape"))) {
+                QVERIFY(f.executable);
+                QVERIFY(f.content.startsWith("#!/bin/sh\n"));
+                QVERIFY(f.content.contains("exec '/home/u/LTFS Manager.AppImage' --eject-tape \"$target\"\n"));
+            }
+        }
+        // with nautilus-python: the extension instead of the script
+        t.nautilusPython = true;
+        files = linuxFiles(QStringLiteral("/usr/bin/ltfs-gui"), t);
+        bool extension = false, script = false;
+        for (const File &f : files) {
+            extension = extension || f.path.endsWith(QLatin1String("/nautilus-python/extensions/ltfs_manager_eject_tape.py"));
+            script = script || f.path.endsWith(QLatin1String("/nautilus/scripts/Eject Tape"));
+            if (f.path.endsWith(QLatin1String(".py"))) {
+                QVERIFY(f.content.contains("PROGRAM = '/usr/bin/ltfs-gui'\n"));
+                QVERIFY(f.content.contains("Nautilus.MenuProvider"));
+                QVERIFY(f.content.contains("re.sub(r'\\\\([0-7]{3})'"));
+            }
+        }
+        QVERIFY(extension && !script);
+
+        // Thunar: added once, replaced on a second install, removed cleanly
+        const QByteArray original = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<actions>\n<action>\n\t<name>Open Terminal Here</name>\n"
+                                    "\t<unique-id>1</unique-id>\n\t<command>exo-open %f</command>\n</action>\n</actions>\n";
+        const QByteArray once = thunarWith(original, QStringLiteral("/opt/a&b/ltfs-gui"));
+        QCOMPARE(once.count("<unique-id>ltfs-manager-eject-tape</unique-id>"), qsizetype(1));
+        QVERIFY(once.contains("<command>'/opt/a&amp;b/ltfs-gui' --eject-tape %f</command>"));
+        QVERIFY(once.contains("Open Terminal Here"));
+        const QByteArray twice = thunarWith(once, QStringLiteral("/usr/bin/ltfs-gui"));
+        QCOMPARE(twice.count("<unique-id>ltfs-manager-eject-tape</unique-id>"), qsizetype(1));
+        QVERIFY(twice.contains("'/usr/bin/ltfs-gui'"));
+        QCOMPARE(thunarWithout(twice), original);
+        QVERIFY(thunarWith(QByteArray(), QStringLiteral("x")).contains("</actions>"));
+
+        // which mount holds a path
+        using namespace tapeeject;
+        QList<Mount> mounts;
+        mounts << Mount{QStringLiteral("T:"), QStringLiteral("\\\\.\\Tape0"), 1, false};
+        mounts << Mount{QStringLiteral("/mnt/tape"), QStringLiteral("/dev/sg3"), 0, false};
+        mounts << Mount{QStringLiteral("/mnt/tape/inner"), QStringLiteral("/dev/sg4"), 0, false};
+        QCOMPARE(mountFor(QStringLiteral("T:/"), mounts), 0);
+        QCOMPARE(mountFor(QStringLiteral("T:/Films/a.mkv"), mounts), 0);
+        QCOMPARE(mountFor(QStringLiteral("/mnt/tape/Films"), mounts), 1);
+        QCOMPARE(mountFor(QStringLiteral("/mnt/tape/inner/x"), mounts), 2);
+        QCOMPARE(mountFor(QStringLiteral("/mnt/tape2"), mounts), -1);
+        QCOMPARE(mountFor(QStringLiteral("C:/"), mounts), -1);
+        QTemporaryDir folder;
+        QVERIFY(isSimulatedTape(folder.path()));
+        QVERIFY(!isSimulatedTape(QStringLiteral("/dev/nonexistent-sg9")));
+        QVERIFY(!isSimulatedTape(QString()));
     }
 
     void hashEngineCreatesAndChecks()

@@ -1,5 +1,7 @@
 #include "core/BackgroundMounts.h"
 
+#include "core/ShellMenu.h"
+
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -104,6 +106,11 @@ void save(const QList<BackgroundMount> &mounts)
     QFile f(stateFile());
     if (f.open(QIODevice::WriteOnly | QIODevice::Truncate))
         f.write(QJsonDocument(array).toJson());
+    // Explorer's "Eject Tape" follows the letters LTFS has mounted
+    QStringList points;
+    for (const BackgroundMount &m : mounts)
+        points << m.mountPoint;
+    shellmenu::updateMountPoints(points);
 }
 
 void add(const BackgroundMount &mount)

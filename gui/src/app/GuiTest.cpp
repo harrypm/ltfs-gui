@@ -3,6 +3,7 @@
 #include "app/AppLog.h"
 #include "app/BrowserTab.h"
 #include "app/DriveModel.h"
+#include "app/EjectTapeDialog.h"
 #include "app/JobRunner.h"
 #include "app/MainWindow.h"
 #include "app/StatusLight.h"
@@ -442,6 +443,24 @@ int runGuiTest(MainWindow &window, DriveModel &drives, JobRunner &jobs, const Gu
         const bool during = probe.flickering();
         t.pump(700);
         t.check(!before && during && !probe.flickering(), QStringLiteral("drive light flickers on activity and goes steady after it"));
+    }
+
+    // --- Eject Tape (the file manager's right-click menu) ---
+    {
+#ifdef Q_OS_MACOS
+        t.check(true, QStringLiteral("Settings: Eject Tape is the app's Finder service (nothing to switch)"));
+#else
+        const QCheckBox *menu = window.findChild<QCheckBox *>(QStringLiteral("settingsShellMenu"));
+        t.check(menu && menu->isChecked(), QStringLiteral("Settings offers \"Eject Tape\" in the right-click menu, on by default"),
+                menu ? menu->text() : QStringLiteral("missing"));
+#endif
+        // a folder that is not on a tape: said at once, nothing unmounted
+        QTemporaryDir notTape;
+        EjectTapeDialog dialog;
+        dialog.start(notTape.path());
+        t.pump(100);
+        t.check(!dialog.working() && !dialog.succeeded() && dialog.resultText().contains(QLatin1String("is not on a mounted LTFS tape")),
+                QStringLiteral("Eject Tape on a folder that is not on a tape says so and changes nothing"), dialog.resultText());
     }
 
     // --- Browser: hash files with a copy, from the Hash buttons, and a check ---

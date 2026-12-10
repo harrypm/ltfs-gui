@@ -1,13 +1,19 @@
 #include "app/AppLog.h"
 #include "app/BrowserTab.h"
 #include "app/DriveModel.h"
+#include "app/EjectTapeDialog.h"
 #include "app/GuiTest.h"
 #include "app/JobRunner.h"
 #include "app/MainWindow.h"
 #include "app/Theme.h"
+#ifdef Q_OS_MACOS
+#include "app/MacServices.h"
+#endif
 
 #include "core/Platform.h"
 #include "core/SelfTest.h"
+#include "core/ShellMenu.h"
+#include "core/TapeEject.h"
 
 #include <QApplication>
 #include <QCommandLineParser>
@@ -240,11 +246,45 @@ int main(int argc, char *argv[])
     QCommandLineOption shotsOption(QStringLiteral("screenshots"), QStringLiteral("Save a PNG of every tab (light and dark) to <dir>, then exit."), QStringLiteral("dir"));
     QCommandLineOption noElevateOption(QStringLiteral("no-elevate"),
                                        QStringLiteral("Windows: do not ask for Administrator rights at start (drive commands then need \"Restart as Administrator\")."));
+    QCommandLineOption ejectOption(QStringLiteral("eject-tape"),
+                                   QStringLiteral("Unmount the LTFS tape that holds <path> (LTFS writes its index first) and eject the cartridge, "
+                                                  "in a small window. What \"Eject Tape\" in the file manager's right-click menu runs."),
+                                   QStringLiteral("path"));
     parser.addOptions({driveOption, tabOption, browseOption, browseTapeOption, selfTestOption, guiTestOption, outOption, shotsOption,
-                       noElevateOption});
+                       noElevateOption, ejectOption});
     parser.process(app);
 
     const bool guiTest = parser.isSet(guiTestOption);
+
+    if (parser.isSet(ejectOption)) {
+        // Started from the file manager, often with the tape as the working
+        // folder: that alone would keep it from unmounting.
+        QDir::setCurrent(QDir::rootPath());
+        theme::apply(theme::load());
+        // "X:\" quoted by a caller arrives as X:" (backslash-quote is an
+        // escaped quote on Windows command lines)
+        QString path = parser.value(ejectOption).trimmed();
+        while (path.endsWith(QLatin1Char('"')))
+            path.chop(1);
+        if (path.size() == 2 && path.at(1) == QLatin1Char(':'))
+            path += QLatin1Char('/');
+#ifdef Q_OS_WIN
+        tapeeject::Mount mount;
+        if (!parser.isSet(noElevateOption) && tapeeject::find(path, &mount, nullptr) && tapeeject::needsElevation(mount)) {
+            QString error;
+            if (platform::relaunchElevated({QStringLiteral("--eject-tape"), path, QStringLiteral("--no-elevate")}, &error))
+                return 0;
+            AppLog::log(QStringLiteral("Eject Tape: not run as Administrator: %1").arg(error));
+        }
+#endif
+        EjectTapeDialog dialog;
+        dialog.start(path);
+        dialog.show();
+        dialog.raise();
+        dialog.activateWindow();
+        app.exec();
+        return dialog.succeeded() ? 0 : 1;
+    }
 
 #ifdef Q_OS_WIN
     // Tape drives on Windows only answer to Administrators, so the app asks
@@ -287,6 +327,27 @@ int main(int argc, char *argv[])
         window.browser()->openFolders(parser.value(browseOption), parser.value(browseTapeOption));
     if (parser.isSet(shotsOption))
         return screenshots(parser.value(shotsOption), window, drives);
+
+    // "Eject Tape" in the file manager's right-click menu, pointing at this
+    // copy of LTFS Manager (Settings turns it off)
+    if (shellmenu::installable() && QSettings().value(QStringLiteral("shellMenu"), true).toBool()) {
+        QStringList points;
+        for (const tapeeject::Mount &m : tapeeject::currentMounts())
+            points << m.mountPoint;
+        QString message;
+        shellmenu::install(shellmenu::thisProgram(), points, &message);
+        AppLog::log(QStringLiteral("Right-click menu: %1").arg(message));
+    }
+#ifdef Q_OS_MACOS
+    macservices::install([&window](const QString &path) {
+        auto *dialog = new EjectTapeDialog(&window);
+        dialog->setAttribute(Qt::WA_DeleteOnClose);
+        dialog->start(path);
+        dialog->show();
+        dialog->raise();
+        dialog->activateWindow();
+    });
+#endif
 
     if (parser.isSet(tabOption) && !selectTab(window.tabs(), parser.value(tabOption)))
         AppLog::log(QStringLiteral("--tab %1: no such tab").arg(parser.value(tabOption)));

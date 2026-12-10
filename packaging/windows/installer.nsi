@@ -109,6 +109,8 @@ Section "LTFS Manager" SecApp
   WriteRegStr HKLM "${UNINSTKEY}" "InstallLocation" "$INSTDIR"
   WriteRegDWORD HKLM "${UNINSTKEY}" "NoModify" 1
   WriteRegDWORD HKLM "${UNINSTKEY}" "NoRepair" 1
+  ; "Eject Tape" on the tape's drive letter in Explorer (Settings turns it off)
+  nsExec::ExecToLog '"$INSTDIR\ltfs-gui-cli.exe" shell-menu install'
 SectionEnd
 
 !ifdef WINFSP_MSI
@@ -169,6 +171,8 @@ Section "Uninstall"
   ; stop the agent and its logon task (a mounted tape stays mounted)
   IfFileExists "$INSTDIR\ltfs-gui-cli.exe" 0 +2
     nsExec::ExecToLog '"$INSTDIR\ltfs-gui-cli.exe" agent uninstall'
+  IfFileExists "$INSTDIR\ltfs-gui-cli.exe" 0 +2
+    nsExec::ExecToLog '"$INSTDIR\ltfs-gui-cli.exe" shell-menu remove'
   Delete "$SMPROGRAMS\${APPNAME}\${APPNAME}.lnk"
   Delete "$SMPROGRAMS\${APPNAME}\Uninstall ${APPNAME}.lnk"
   RMDir "$SMPROGRAMS\${APPNAME}"

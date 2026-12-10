@@ -7,6 +7,9 @@ string(STRIP "${LTFS_GUI_VERSION}" LTFS_GUI_VERSION)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/VERSION")
 
 project(ltfs_gui VERSION ${LTFS_GUI_VERSION} LANGUAGES CXX)
+if(APPLE)
+  enable_language(OBJCXX) # the Finder service (src/app/MacServices.mm)
+endif()
 
 set(CMAKE_AUTOMOC ON)
 set(CMAKE_AUTORCC ON)
@@ -43,6 +46,8 @@ set(CORE_SOURCES
   src/core/Updater.cpp
   src/core/LtfsTools.cpp
   src/core/DriveActivity.cpp
+  src/core/TapeEject.cpp
+  src/core/ShellMenu.cpp
   src/core/DriveInfo.cpp
   src/core/Platform.cpp
   src/core/SelfTest.cpp
@@ -87,6 +92,7 @@ set(APP_SOURCES
   src/app/MainWindow.cpp
   src/app/Widgets.cpp
   src/app/StatusLight.cpp
+  src/app/EjectTapeDialog.cpp
   src/app/DriverPrompt.cpp
   src/app/DrivesTab.cpp
   src/app/EncryptionTab.cpp
@@ -105,6 +111,9 @@ set(APP_SOURCES
 if(WIN32)
   list(APPEND APP_SOURCES resources/ltfs-gui.rc)
 endif()
+if(APPLE)
+  list(APPEND APP_SOURCES src/app/MacServices.mm)
+endif()
 
 add_executable(ltfs-gui ${APP_SOURCES})
 target_link_libraries(ltfs-gui PRIVATE ltfsgui_core Qt6::Gui Qt6::Widgets Qt6::Concurrent)
@@ -115,7 +124,12 @@ set_target_properties(ltfs-gui PROPERTIES
   MACOSX_BUNDLE_GUI_IDENTIFIER "io.github.harrypm.ltfs-gui"
   MACOSX_BUNDLE_SHORT_VERSION_STRING "${LTFS_GUI_VERSION}"
   MACOSX_BUNDLE_BUNDLE_VERSION "${LTFS_GUI_VERSION}"
+  # CMake's own template plus the Finder service "Eject Tape" (NSServices)
+  MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_SOURCE_DIR}/resources/macos/Info.plist.in"
   OUTPUT_NAME "ltfs-gui")
+if(APPLE)
+  target_link_libraries(ltfs-gui PRIVATE "-framework AppKit")
+endif()
 if(NOT MSVC)
   target_compile_options(ltfs-gui PRIVATE -Wall -Wextra)
 endif()
