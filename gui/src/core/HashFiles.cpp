@@ -1,11 +1,16 @@
 #include "core/HashFiles.h"
 
+#include "core/BlockPipeline.h"
+
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
 #include <QHash>
 #include <QRegularExpression>
+
+#include <memory>
+#include <vector>
 
 namespace ltfsgui {
 
@@ -19,12 +24,38 @@ struct Known {
     const char *extension;
     int bytes;
 };
+// SHA-2 before SHA-3 of the same length: a hash told only by its length is
+// taken as SHA-2 first (what sha256sum and sha512sum write)
 const Known kKnown[] = {
     {QCryptographicHash::Sha256, "SHA-256", "sha256", 32},
     {QCryptographicHash::Sha512, "SHA-512", "sha512", 64},
+    {QCryptographicHash::Sha3_256, "SHA3-256", "sha3-256", 32},
+    {QCryptographicHash::Sha3_384, "SHA3-384", "sha3-384", 48},
+    {QCryptographicHash::Sha3_512, "SHA3-512", "sha3-512", 64},
     {QCryptographicHash::Sha1, "SHA-1", "sha1", 20},
     {QCryptographicHash::Md5, "MD5", "md5", 16},
 };
+
+// "SHA-256", "sha_256", "SHA2-256" (OpenSSL 3) -> "sha256"; "SHA3-256" -> "sha3256"
+QString normalized(const QString &text)
+{
+    QString t = text.trimmed().toLower();
+    t.remove(QLatin1Char('-'));
+    t.remove(QLatin1Char('_'));
+    t.remove(QLatin1Char(' '));
+    if (t.size() == 7 && t.startsWith(QLatin1String("sha2")))
+        t.remove(3, 1);
+    return t;
+}
+
+int bytesOf(Algorithm a)
+{
+    for (const Known &k : kKnown) {
+        if (k.id == a)
+            return k.bytes;
+    }
+    return 0;
+}
 
 const Known *known(Algorithm a)
 {
@@ -39,10 +70,9 @@ const Known *known(Algorithm a)
 
 QList<Algorithm> algorithms()
 {
-    QList<Algorithm> out;
-    for (const Known &k : kKnown)
-        out << k.id;
-    return out;
+    // the order offered; kKnown keeps SHA-2 first for telling a hash by its length
+    return {QCryptographicHash::Sha3_256, QCryptographicHash::Sha3_384, QCryptographicHash::Sha3_512, QCryptographicHash::Sha256,
+            QCryptographicHash::Sha512, QCryptographicHash::Sha1, QCryptographicHash::Md5};
 }
 
 QString algorithmName(Algorithm a)
@@ -57,11 +87,9 @@ QString extension(Algorithm a)
 
 bool algorithmFromText(const QString &text, Algorithm *out)
 {
-    QString t = text.trimmed().toLower();
-    t.remove(QLatin1Char('-'));
-    t.remove(QLatin1Char('_'));
+    const QString t = normalized(text);
     for (const Known &k : kKnown) {
-        if (t == QLatin1String(k.extension)) {
+        if (t == normalized(QLatin1String(k.extension))) {
             if (out)
                 *out = k.id;
             return true;
@@ -80,6 +108,35 @@ bool algorithmOfHash(const QByteArray &hash, Algorithm *out)
         }
     }
     return false;
+}
+
+QList<Algorithm> algorithmsOfHash(const QByteArray &hash)
+{
+    QList<Algorithm> out;
+    for (const Known &k : kKnown) {
+        if (hash.size() == k.bytes)
+            out << k.id;
+    }
+    return out;
+}
+
+QString fileDialogFilter()
+{
+    QStringList patterns;
+    for (const Known &k : kKnown)
+        patterns << QStringLiteral("*.%1").arg(QLatin1String(k.extension));
+    return QStringLiteral("Hash lists (%1);;All files (*)").arg(patterns.join(QLatin1Char(' ')));
+}
+
+QList<Algorithm> candidatesFor(const Entry &entry, const QString &listFile)
+{
+    const int bytes = static_cast<int>(entry.hash.size());
+    if (entry.algorithm >= 0 && bytesOf(static_cast<Algorithm>(entry.algorithm)) == bytes)
+        return {static_cast<Algorithm>(entry.algorithm)};
+    Algorithm named = QCryptographicHash::Sha256;
+    if (!listFile.isEmpty() && algorithmFromText(QFileInfo(listFile).suffix(), &named) && bytesOf(named) == bytes)
+        return {named};
+    return algorithmsOfHash(entry.hash);
 }
 
 bool isHashFile(const QString &fileName)
@@ -118,8 +175,8 @@ QList<Entry> parse(const QByteArray &text, QStringList *problems)
     // "<hex>  <path>", "<hex> *<path>" (sha256sum, md5sum); one space or a
     // tab between the two is taken too, some Windows tools write that
     static const QRegularExpression gnu(QStringLiteral("^([0-9A-Fa-f]+)(?: [ *]|[ \\t]+)(.+)$"));
-    // "SHA256 (<path>) = <hex>" (BSD, macOS, openssl)
-    static const QRegularExpression bsd(QStringLiteral("^[A-Za-z0-9/-]+ ?\\((.*)\\) ?= ?([0-9A-Fa-f]+)$"));
+    // "SHA256 (<path>) = <hex>" (BSD, macOS, openssl; "SHA3-256 (<path>) = ..." too)
+    static const QRegularExpression bsd(QStringLiteral("^([A-Za-z0-9/_-]+) ?\\((.*)\\) ?= ?([0-9A-Fa-f]+)$"));
 
     QList<Entry> out;
     QByteArray data = text;
@@ -136,16 +193,20 @@ QList<Entry> parse(const QByteArray &text, QStringList *problems)
         const bool escaped = line.startsWith(QLatin1Char('\\'));
         if (escaped)
             line.remove(0, 1);
-        QString hex, path;
+        QString hex, path, tag;
         if (const auto m = gnu.match(line); m.hasMatch()) {
             hex = m.captured(1);
             path = m.captured(2);
         } else if (const auto b = bsd.match(line); b.hasMatch()) {
-            path = b.captured(1);
-            hex = b.captured(2);
+            tag = b.captured(1);
+            path = b.captured(2);
+            hex = b.captured(3);
         }
         Entry e;
         e.hash = QByteArray::fromHex(hex.toLatin1());
+        Algorithm named = QCryptographicHash::Sha256;
+        if (!tag.isEmpty() && algorithmFromText(tag, &named) && bytesOf(named) == e.hash.size())
+            e.algorithm = static_cast<int>(named);
         if (hex.isEmpty() || hex.size() % 2 != 0 || !algorithmOfHash(e.hash, nullptr)) {
             if (problems)
                 *problems << QStringLiteral("line %1 is not a hash entry: %2").arg(number).arg(line.left(80));
@@ -260,8 +321,14 @@ HashEngine::HashEngine(QObject *parent)
 
 void HashEngine::configure(const QStringList &sources, const HashOptions &options)
 {
-    m_sources = sources;
+    // absolute from here on, as the list's paths are made relative to baseDir
+    auto absolute = [](const QString &p) { return p.isEmpty() ? QString() : QDir::cleanPath(QFileInfo(p).absoluteFilePath()); };
+    m_sources.clear();
+    for (const QString &s : sources)
+        m_sources << absolute(s);
     m_options = options;
+    m_options.baseDir = absolute(options.baseDir);
+    m_options.listFile = absolute(options.listFile);
     resetControl();
 }
 
@@ -342,7 +409,7 @@ void HashEngine::runCreate()
         if (!waitWhilePaused())
             break;
         emit fileStarted(i, files[i], sizes[i]);
-        HashResult r = hashOne(files[i], m_options.algorithm, done, total);
+        HashResult r = hashOne(files[i], {m_options.algorithm}, done, total);
         done += sizes[i];
         if (r.error.isEmpty()) {
             r.state = HashResult::Hashed;
@@ -427,19 +494,30 @@ void HashEngine::runCheck()
         HashResult r;
         r.file = files[i];
         r.expected = entries[i].hash;
-        hashfile::Algorithm algorithm = QCryptographicHash::Sha256;
+        const QList<hashfile::Algorithm> candidates = hashfile::candidatesFor(entries[i], m_options.listFile);
         if (!QFileInfo(files[i]).isFile()) {
             r.state = HashResult::Missing;
             r.error = QStringLiteral("missing");
-        } else if (!hashfile::algorithmOfHash(r.expected, &algorithm)) {
+        } else if (candidates.isEmpty()) {
             r.error = QStringLiteral("the list's hash has an unknown length");
         } else {
-            r = hashOne(files[i], algorithm, done, total);
+            QList<QByteArray> all;
+            r = hashOne(files[i], candidates, done, total, &all);
             r.expected = entries[i].hash;
             if (r.error.isEmpty()) {
-                r.state = r.hash == r.expected ? HashResult::Match : HashResult::Differs;
-                if (r.state == HashResult::Differs)
-                    r.error = QStringLiteral("differs from the list");
+                const int match = static_cast<int>(all.indexOf(r.expected));
+                if (match >= 0) {
+                    r.state = HashResult::Match;
+                    r.hash = all[match];
+                    r.algorithm = candidates[match];
+                } else {
+                    r.state = HashResult::Differs;
+                    QStringList names;
+                    for (const hashfile::Algorithm a : candidates)
+                        names << hashfile::algorithmName(a);
+                    r.error = candidates.size() > 1 ? QStringLiteral("differs from the list (as %1)").arg(names.join(QStringLiteral(" and ")))
+                                                    : QStringLiteral("differs from the list");
+                }
             }
         }
         done += sizes[i];
@@ -455,10 +533,12 @@ void HashEngine::runCheck()
     emit finished(good, failed, cancelRequested());
 }
 
-HashResult HashEngine::hashOne(const QString &file, QCryptographicHash::Algorithm algorithm, qint64 doneBefore, qint64 total)
+HashResult HashEngine::hashOne(const QString &file, const QList<QCryptographicHash::Algorithm> &algorithms, qint64 doneBefore,
+                               qint64 total, QList<QByteArray> *all)
 {
     HashResult r;
     r.file = file;
+    r.algorithm = algorithms.value(0, QCryptographicHash::Sha256);
     QElapsedTimer clock;
     clock.start();
     QFile in(file);
@@ -466,8 +546,9 @@ HashResult HashEngine::hashOne(const QString &file, QCryptographicHash::Algorith
         r.error = QStringLiteral("cannot open: %1").arg(in.errorString());
         return r;
     }
-    QCryptographicHash hash(algorithm);
-    QByteArray buffer(m_options.blockSize, Qt::Uninitialized);
+    // One read, every algorithm asked for (a tape is not read twice). This
+    // thread reads; each algorithm hashes in a thread of its own meanwhile.
+    ParallelHash hasher(algorithms);
     bool first = true;
     qint64 fileDone = 0;
     QElapsedTimer speedClock;
@@ -478,7 +559,9 @@ HashResult HashEngine::hashOne(const QString &file, QCryptographicHash::Algorith
             r.error = QStringLiteral("cancelled");
             break;
         }
-        const qint64 n = in.read(buffer.data(), buffer.size());
+        // a new block each time: the hash threads may still be reading the last one
+        QByteArray block(m_options.blockSize, Qt::Uninitialized);
+        const qint64 n = in.read(block.data(), block.size());
         if (first) {
             r.seekSeconds = clock.nsecsElapsed() / 1e9; // open + first block from the medium
             first = false;
@@ -489,7 +572,8 @@ HashResult HashEngine::hashOne(const QString &file, QCryptographicHash::Algorith
         }
         if (n == 0)
             break;
-        hash.addData(QByteArrayView(buffer.constData(), n));
+        block.truncate(n);
+        hasher.addData(block);
         fileDone += n;
         speedBytes += n;
         if (speedClock.elapsed() >= 500) {
@@ -498,10 +582,18 @@ HashResult HashEngine::hashOne(const QString &file, QCryptographicHash::Algorith
             speedBytes = 0;
         }
     }
+    if (!r.error.isEmpty()) {
+        hasher.abort();
+        r.readSeconds = clock.nsecsElapsed() / 1e9;
+        r.bytes = fileDone;
+        return r;
+    }
+    const QList<QByteArray> digests = hasher.results(); // waits for the hash threads
     r.readSeconds = clock.nsecsElapsed() / 1e9;
     r.bytes = fileDone;
-    if (r.error.isEmpty())
-        r.hash = hash.result();
+    if (all)
+        *all = digests;
+    r.hash = digests.value(0);
     return r;
 }
 

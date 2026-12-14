@@ -42,6 +42,7 @@ set(CORE_SOURCES
   src/core/FileJob.cpp
   src/core/CopyEngine.cpp
   src/core/HashFiles.cpp
+  src/core/BlockPipeline.cpp
   src/core/AgentProtocol.cpp
   src/core/Updater.cpp
   src/core/LtfsTools.cpp

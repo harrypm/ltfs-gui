@@ -202,8 +202,10 @@ BrowserTab::BrowserTab(const AppContext &ctx, QWidget *parent)
         "One list: a file in the destination folder, named after what is copied (Holiday.sha256 for the folder Holiday), "
         "listing every copied file. A list that is already there is added to, so a copy that was cancelled and run again "
         "ends with one complete list.\n"
-        "Beside each copy: name.sha256 next to every copied file.\n"
-        "Both are in the format of sha256sum and md5sum and can be checked with those, or with a pane's Hash button."));
+        "Beside each copy: name.sha3-256 (or the extension of the hash chosen) next to every copied file.\n"
+        "Both are in the format of sha256sum and md5sum. SHA-3 lists are checked by LTFS Manager (a pane's Hash button, "
+        "ltfs-gui-cli hash check) and by GNU coreutils 9.8 or newer (cksum -a sha3 -l 256 --check); "
+        "choose SHA-256 for lists that sha256sum on any system can check."));
     m_hashAlgorithm = new QComboBox;
     m_hashAlgorithm->setObjectName(QStringLiteral("browserHashAlgorithm"));
     for (const hashfile::Algorithm a : hashfile::algorithms())
@@ -212,7 +214,7 @@ BrowserTab::BrowserTab(const AppContext &ctx, QWidget *parent)
     {
         QSettings settings;
         m_hashFiles->setCurrentIndex(qMax(0, m_hashFiles->findData(settings.value(QStringLiteral("browser/hashFiles"), CopyOptions::NoHashFiles).toInt())));
-        hashfile::Algorithm saved = QCryptographicHash::Sha256;
+        hashfile::Algorithm saved = hashfile::kDefaultAlgorithm;
         hashfile::algorithmFromText(settings.value(QStringLiteral("browser/hashAlgorithm")).toString(), &saved);
         m_hashAlgorithm->setCurrentIndex(qMax(0, m_hashAlgorithm->findData(static_cast<int>(saved))));
     }
@@ -674,7 +676,7 @@ void BrowserTab::hashSelected(bool computerSide, HashOptions::Mode mode, const Q
             list = selected.first();
         if (list.isEmpty())
             list = QFileDialog::getOpenFileName(this, QStringLiteral("Hash list to check against"), folder,
-                                                QStringLiteral("Hash lists (*.sha256 *.sha512 *.sha1 *.md5);;All files (*)"));
+                                                hashfile::fileDialogFilter());
         if (list.isEmpty())
             return;
         options.listFile = QFileInfo(list).absoluteFilePath();
@@ -744,9 +746,8 @@ void BrowserTab::hashSelected(bool computerSide, HashOptions::Mode mode, const Q
         if (!r.ok())
             item->setForeground(6, QBrush(Qt::red));
         QString tip = QDir::toNativeSeparators(r.file);
-        hashfile::Algorithm algorithm = QCryptographicHash::Sha256;
-        if (!r.hash.isEmpty() && hashfile::algorithmOfHash(r.hash, &algorithm))
-            tip += QStringLiteral("\n%1 %2").arg(hashfile::algorithmName(algorithm), QString::fromLatin1(r.hash.toHex()));
+        if (!r.hash.isEmpty())
+            tip += QStringLiteral("\n%1 %2").arg(hashfile::algorithmName(r.algorithm), QString::fromLatin1(r.hash.toHex()));
         if (r.state == HashResult::Differs)
             tip += QStringLiteral("\nthe list says %1").arg(QString::fromLatin1(r.expected.toHex()));
         if (!r.hashFile.isEmpty()) {

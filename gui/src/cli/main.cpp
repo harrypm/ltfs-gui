@@ -119,13 +119,14 @@ LTFS volumes (runs the bundled ltfs / mkltfs / ltfsck)
                                Windows: LTFS Manager's icon and the tape's name for a drive letter in
                                Explorer (replaces e.g. HPE StoreOpen's; --restore puts it back). Administrator
   copy SOURCE... FOLDER [--no-verify] [--overwrite newer|skip|all]
-        [--hash-files list|each] [--hash sha256|sha512|sha1|md5]
+        [--hash-files list|each] [--hash sha3-256|sha3-384|sha3-512|sha256|sha512|sha1|md5]
                                Copy files/folders on or off a tape, one file at a time, verified,
                                with each file's seek and transfer time (the Browser tab's copier).
                                --hash-files list: one hash list for the copy in FOLDER (sha256sum
                                format, added to when it is already there); each: NAME.sha256 beside
                                every copy
-  hash create SOURCE... (--list FILE | --each) [--hash sha256|sha512|sha1|md5] [--base DIR]
+  hash create SOURCE... (--list FILE | --each) [--base DIR]
+        [--hash sha3-256|sha3-384|sha3-512|sha256|sha512|sha1|md5]
                                Hash files/folders one file at a time. --list: one list (paths relative
                                to --base, default the list's folder); --each: NAME.sha256 beside each file
   hash check LISTFILE [--base DIR]
@@ -871,7 +872,7 @@ int Cli::cmdCopy()
     const QStringList paths = m_args.positional.mid(1);
     if (paths.size() < 2) {
         warn(QStringLiteral("Usage: copy SOURCE... DESTINATION_FOLDER [--no-verify] [--overwrite newer|skip|all] "
-                            "[--hash-files list|each] [--hash sha256|sha512|sha1|md5]"));
+                            "[--hash-files list|each] [--hash sha3-256|sha3-384|sha3-512|sha256|sha512|sha1|md5]"));
         return Usage;
     }
     CopyOptions options;
@@ -947,7 +948,7 @@ int Cli::cmdHash()
     if (sub == QLatin1String("create")) {
         const QString list = m_args.value(QStringLiteral("list"));
         if (paths.isEmpty() || list.isEmpty() == !m_args.flag(QStringLiteral("each"))) {
-            warn(QStringLiteral("Usage: hash create SOURCE... (--list FILE | --each) [--hash sha256|sha512|sha1|md5] [--base DIR]"));
+            warn(QStringLiteral("Usage: hash create SOURCE... (--list FILE | --each) [--hash sha3-256|sha3-384|sha3-512|sha256|sha512|sha1|md5] [--base DIR]"));
             return Usage;
         }
         if (m_args.values.contains(QStringLiteral("hash"))
@@ -986,8 +987,12 @@ int Cli::cmdHash()
             warn(QStringLiteral("  MISSING  %1").arg(file));
             return;
         case HashResult::Differs:
-            warn(QStringLiteral("  DIFFERS  %1  is %2, the list says %3")
-                     .arg(file, QString::fromLatin1(r.hash.toHex()), QString::fromLatin1(r.expected.toHex())));
+            // a list that does not name its algorithm was tried with each one of the
+            // hash's length (r.error says which); the value shown is the first
+            warn(QStringLiteral("  DIFFERS  %1  %2 %3, the list says %4%5")
+                     .arg(file, hashfile::algorithmName(r.algorithm), QString::fromLatin1(r.hash.toHex()), QString::fromLatin1(r.expected.toHex()),
+                          r.error.contains(QLatin1String(" and ")) ? QStringLiteral(" (%1)").arg(r.error.section(QLatin1Char('('), 1).chopped(1))
+                                                                   : QString()));
             return;
         case HashResult::Failed:
             warn(QStringLiteral("  FAILED   %1: %2").arg(file, r.error));

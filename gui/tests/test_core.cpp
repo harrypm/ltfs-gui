@@ -1,6 +1,7 @@
 // Unit tests for the platform-neutral core: CDB layouts, response parsers,
 // MAM encoding and LTFS command lines. No drive needed.
 
+#include "core/BlockPipeline.h"
 #include "core/Cdb.h"
 #include "core/CopyEngine.h"
 #include "core/DriveActivity.h"
@@ -276,6 +277,8 @@ private slots:
 
         CopyEngine engine;
         CopyOptions options;
+        QCOMPARE(options.hashAlgorithm, QCryptographicHash::Sha3_256); // the default
+        options.hashAlgorithm = QCryptographicHash::Sha256;             // what this test checks
         options.blockSize = 1024 * 1024; // several blocks for b.bin
         engine.configure({root.filePath(QStringLiteral("src/a.txt")), root.filePath(QStringLiteral("src/folder"))},
                          root.filePath(QStringLiteral("dst")), options);
@@ -377,7 +380,7 @@ private slots:
         QVERIFY(isHashFile(QStringLiteral("x/y/clip.mkv.MD5")));
         QVERIFY(!isHashFile(QStringLiteral("clip.mkv")));
         QCOMPARE(besideName(QStringLiteral("d/clip.mkv"), QCryptographicHash::Sha1), QStringLiteral("d/clip.mkv.sha1"));
-        QCOMPARE(algorithms().first(), QCryptographicHash::Sha256);
+        QCOMPARE(algorithms().first(), QCryptographicHash::Sha3_256);
 
         // merged: same path replaced in place, new ones appended
         const QList<Entry> m = merged({{QStringLiteral("a"), md5}, {QStringLiteral("b"), md5}},
@@ -416,6 +419,7 @@ private slots:
         // one list for the copy, named after the folder copied
         CopyEngine engine;
         CopyOptions options;
+        options.hashAlgorithm = QCryptographicHash::Sha256; // the lists of this test are SHA-256
         options.blockSize = 1024 * 1024;
         options.hashFiles = CopyOptions::HashList;
         engine.configure({root.filePath(QStringLiteral("src/Holiday"))}, root.filePath(QStringLiteral("dst")), options);
@@ -672,6 +676,235 @@ private slots:
         QVERIFY(!isSimulatedTape(QString()));
     }
 
+    void relativePathsInHashLists()
+    {
+        // ltfs-gui-cli passes what it is given: relative paths. The lists must
+        // still hold paths relative to their own folder.
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        const QString before = QDir::currentPath();
+        QVERIFY(QDir::setCurrent(tmp.path()));
+        QDir().mkpath(QStringLiteral("src/Holiday/sub"));
+        {
+            QFile a(QStringLiteral("src/Holiday/a.txt"));
+            QVERIFY(a.open(QIODevice::WriteOnly));
+            a.write("hello tape");
+            QFile b(QStringLiteral("src/Holiday/sub/b.txt"));
+            QVERIFY(b.open(QIODevice::WriteOnly));
+            b.write("deep");
+        }
+        CopyEngine copy;
+        CopyOptions co;
+        co.hashFiles = CopyOptions::HashList;
+        copy.configure({QStringLiteral("src/Holiday")}, QStringLiteral("dst"), co);
+        copy.run();
+        QList<hashfile::Entry> entries;
+        QVERIFY(hashfile::read(QStringLiteral("dst/Holiday.sha3-256"), &entries));
+        QCOMPARE(entries.size(), 2);
+        QCOMPARE(entries[0].path, QStringLiteral("Holiday/a.txt"));
+        QCOMPARE(entries[1].path, QStringLiteral("Holiday/sub/b.txt"));
+        QCOMPARE(entries[0].hash, QCryptographicHash::hash("hello tape", QCryptographicHash::Sha3_256));
+
+        HashEngine hash;
+        HashOptions ho;
+        ho.mode = HashOptions::CreateList;
+        ho.baseDir = QStringLiteral("src");
+        ho.listFile = QStringLiteral("lists/src.sha3-256");
+        hash.configure({QStringLiteral("src/Holiday")}, ho);
+        hash.run();
+        entries.clear();
+        QVERIFY(hashfile::read(QStringLiteral("lists/src.sha3-256"), &entries));
+        QCOMPARE(entries.size(), 2);
+        QCOMPARE(entries[0].path, QStringLiteral("Holiday/a.txt"));
+
+        int good = -1;
+        HashEngine check;
+        HashOptions ck;
+        ck.mode = HashOptions::Check;
+        ck.listFile = QStringLiteral("dst/Holiday.sha3-256");
+        connect(&check, &HashEngine::finished, this, [&good](int g, int, bool) { good = g; });
+        check.configure({}, ck);
+        check.run();
+        QCOMPARE(good, 2);
+        QDir::setCurrent(before);
+    }
+
+    void blockPipeline()
+    {
+        // blocks reach the worker in order, from a reader faster than it
+        QList<int> seen;
+        {
+            BlockWorker slow([&seen](const QByteArray &b) {
+                QThread::usleep(200);
+                seen << b.toInt();
+                return true;
+            }, 2);
+            for (int i = 0; i < 50; ++i)
+                QVERIFY(slow.push(QByteArray::number(i)));
+            QVERIFY(slow.finish());
+        }
+        QCOMPARE(seen.size(), 50);
+        for (int i = 0; i < 50; ++i)
+            QCOMPARE(seen[i], i);
+
+        // a worker that fails: later pushes are refused, finish says so
+        int handled = 0;
+        BlockWorker failing([&handled](const QByteArray &) { return ++handled < 3; }, 2);
+        bool refused = false;
+        for (int i = 0; i < 100 && !refused; ++i)
+            refused = !failing.push(QByteArray("x"));
+        QVERIFY(refused);
+        QVERIFY(!failing.finish());
+        QCOMPARE(handled, 3);
+
+        // abort with blocks queued: stops, and a finish after it reports false
+        BlockWorker stuck([](const QByteArray &) { QThread::msleep(5); return true; }, 4);
+        for (int i = 0; i < 4; ++i)
+            stuck.push(QByteArray("y"));
+        stuck.abort();
+        QVERIFY(!stuck.push(QByteArray("z")));
+        QVERIFY(!stuck.finish());
+
+        // several algorithms over many blocks give what one-shot hashing gives
+        QByteArray data(5 * 1024 * 1024 + 123, Qt::Uninitialized);
+        for (int i = 0; i < data.size(); ++i)
+            data[i] = static_cast<char>(i * 29 + (i >> 10));
+        const QList<QCryptographicHash::Algorithm> algs = {QCryptographicHash::Sha256, QCryptographicHash::Sha3_256,
+                                                          QCryptographicHash::Sha3_512, QCryptographicHash::Md5};
+        ParallelHash parallel(algs, 3);
+        for (qsizetype pos = 0; pos < data.size(); pos += 64 * 1024 + 7)
+            parallel.addData(data.mid(pos, 64 * 1024 + 7));
+        const QList<QByteArray> digests = parallel.results();
+        QCOMPARE(digests.size(), algs.size());
+        for (int i = 0; i < algs.size(); ++i)
+            QCOMPARE(digests[i], QCryptographicHash::hash(data, algs[i]));
+        ParallelHash empty({QCryptographicHash::Sha256});
+        QCOMPARE(empty.results().value(0), QCryptographicHash::hash(QByteArray(), QCryptographicHash::Sha256));
+    }
+
+    void sha3HashFiles()
+    {
+        using namespace hashfile;
+        // Qt's SHA-3 is FIPS 202 SHA-3 (not the older Keccak padding): known digests of ""
+        QCOMPARE(QString::fromLatin1(QCryptographicHash::hash(QByteArray(), QCryptographicHash::Sha3_256).toHex()),
+                 QStringLiteral("a7ffc6f8bf1ed76651c14756a061d662f580ff4de43b49fa82d80a4b80f8434a"));
+        QCOMPARE(QString::fromLatin1(QCryptographicHash::hash(QByteArray(), QCryptographicHash::Sha3_384).toHex()),
+                 QStringLiteral("0c63a75b845e4f7d01107d852e4c2485c51a50aaaa94fc61995e71bbee983a2ac3713831264adb47fb6bd1e058d5f004"));
+        QCOMPARE(QString::fromLatin1(QCryptographicHash::hash(QByteArray(), QCryptographicHash::Sha3_512).toHex()),
+                 QStringLiteral("a69f73cca23a9ac5c8b567dc185a756e97c982164fe25859e0d1dcc1475c80a6"
+                                "15b2123af1f5f94c11e3e9402c3ac558f500199d95b6d3e301758586281dcd26"));
+
+        // names, extensions, and the spellings other tools use
+        QCOMPARE(algorithms().size(), 7);
+        QCOMPARE(algorithms().first(), QCryptographicHash::Sha3_256);
+        QCOMPARE(algorithmName(QCryptographicHash::Sha3_256), QStringLiteral("SHA3-256"));
+        QCOMPARE(extension(QCryptographicHash::Sha3_512), QStringLiteral("sha3-512"));
+        Algorithm a = QCryptographicHash::Md5;
+        for (const QString &text : {QStringLiteral("sha3-256"), QStringLiteral("SHA3-256"), QStringLiteral("sha3_256"), QStringLiteral("sha3256")}) {
+            QVERIFY2(algorithmFromText(text, &a), qPrintable(text));
+            QCOMPARE(a, QCryptographicHash::Sha3_256);
+        }
+        QVERIFY(algorithmFromText(QStringLiteral("SHA3-384"), &a));
+        QCOMPARE(a, QCryptographicHash::Sha3_384);
+        QVERIFY(algorithmFromText(QStringLiteral("SHA2-256"), &a)); // OpenSSL 3's name
+        QCOMPARE(a, QCryptographicHash::Sha256);
+        QVERIFY(algorithmFromText(QStringLiteral("sha256"), &a));
+        QCOMPARE(a, QCryptographicHash::Sha256);
+        QVERIFY(!algorithmFromText(QStringLiteral("sha3-224"), &a));
+        QVERIFY(isHashFile(QStringLiteral("Holiday.sha3-256")));
+        QVERIFY(isHashFile(QStringLiteral("clip.mkv.SHA3-512")));
+        QCOMPARE(besideName(QStringLiteral("d/clip.mkv"), QCryptographicHash::Sha3_384), QStringLiteral("d/clip.mkv.sha3-384"));
+        QVERIFY(fileDialogFilter().contains(QLatin1String("*.sha3-256 *.sha3-384 *.sha3-512")));
+        QCOMPARE(algorithmsOfHash(QByteArray(32, 'x')), (QList<Algorithm>{QCryptographicHash::Sha256, QCryptographicHash::Sha3_256}));
+        QCOMPARE(algorithmsOfHash(QByteArray(48, 'x')), (QList<Algorithm>{QCryptographicHash::Sha3_384}));
+        QCOMPARE(algorithmsOfHash(QByteArray(64, 'x')), (QList<Algorithm>{QCryptographicHash::Sha512, QCryptographicHash::Sha3_512}));
+
+        // the BSD form names the algorithm on the line
+        const QByteArray h3 = QCryptographicHash::hash("tape", QCryptographicHash::Sha3_256);
+        const QByteArray h2 = QCryptographicHash::hash("tape", QCryptographicHash::Sha256);
+        const QList<Entry> lines = parse("SHA3-256 (a.txt) = " + h3.toHex() + "\nSHA256 (b.txt) = " + h2.toHex() + "\n" + h3.toHex() + " *c.txt\n");
+        QCOMPARE(lines.size(), 3);
+        QCOMPARE(lines[0].algorithm, int(QCryptographicHash::Sha3_256));
+        QCOMPARE(lines[1].algorithm, int(QCryptographicHash::Sha256));
+        QCOMPARE(lines[2].algorithm, -1);
+
+        // which algorithms an entry is checked with
+        QCOMPARE(candidatesFor(lines[0], QStringLiteral("x/checksums.txt")), (QList<Algorithm>{QCryptographicHash::Sha3_256}));
+        QCOMPARE(candidatesFor(lines[2], QStringLiteral("x/Holiday.sha3-256")), (QList<Algorithm>{QCryptographicHash::Sha3_256}));
+        QCOMPARE(candidatesFor(lines[2], QStringLiteral("x/Holiday.sha256")), (QList<Algorithm>{QCryptographicHash::Sha256}));
+        QCOMPARE(candidatesFor(lines[2], QStringLiteral("x/checksums.txt")),
+                 (QList<Algorithm>{QCryptographicHash::Sha256, QCryptographicHash::Sha3_256}));
+        // an extension whose length does not fit the hash is no help
+        QCOMPARE(candidatesFor(lines[2], QStringLiteral("x/odd.sha3-384")),
+                 (QList<Algorithm>{QCryptographicHash::Sha256, QCryptographicHash::Sha3_256}));
+        // the line's name wins over the extension
+        QCOMPARE(candidatesFor(lines[1], QStringLiteral("x/Holiday.sha3-256")), (QList<Algorithm>{QCryptographicHash::Sha256}));
+
+        // create a SHA3-256 list, then check it under a name that does not say SHA-3
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        const QDir root(tmp.path());
+        QDir().mkpath(root.filePath(QStringLiteral("tape")));
+        QByteArray big(3 * 1024 * 1024 + 11, Qt::Uninitialized);
+        for (int i = 0; i < big.size(); ++i)
+            big[i] = static_cast<char>(i * 13 + (i >> 9));
+        {
+            QFile f(root.filePath(QStringLiteral("tape/clip.bin")));
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write(big);
+        }
+        HashEngine make;
+        HashOptions create;
+        create.blockSize = 1024 * 1024;
+        create.mode = HashOptions::CreateList;
+        create.algorithm = QCryptographicHash::Sha3_256;
+        create.baseDir = root.filePath(QStringLiteral("tape"));
+        create.listFile = root.filePath(QStringLiteral("tape/Holiday.sha3-256"));
+        make.configure({root.filePath(QStringLiteral("tape/clip.bin"))}, create);
+        make.run();
+        QFile list(create.listFile);
+        QVERIFY(list.open(QIODevice::ReadOnly));
+        const QByteArray listText = list.readAll();
+        list.close();
+        QCOMPARE(listText, QCryptographicHash::hash(big, QCryptographicHash::Sha3_256).toHex() + " *clip.bin\n");
+
+        auto check = [&](const QString &listFile, QList<HashResult> *results) {
+            HashEngine engine;
+            HashOptions o;
+            o.blockSize = 1024 * 1024;
+            o.mode = HashOptions::Check;
+            o.listFile = listFile;
+            connect(&engine, &HashEngine::fileFinished, this, [results](int, const HashResult &r) { *results << r; });
+            engine.configure({}, o);
+            engine.run();
+        };
+        QList<HashResult> named;
+        check(create.listFile, &named);
+        QCOMPARE(named.size(), 1);
+        QCOMPARE(named[0].state, HashResult::Match);
+        QCOMPARE(named[0].algorithm, QCryptographicHash::Sha3_256);
+
+        QVERIFY(QFile::copy(create.listFile, root.filePath(QStringLiteral("tape/checksums.txt"))));
+        QList<HashResult> unnamed;
+        check(root.filePath(QStringLiteral("tape/checksums.txt")), &unnamed);
+        QCOMPARE(unnamed.size(), 1);
+        QCOMPARE(unnamed[0].state, HashResult::Match); // found as SHA3-256 in the same read
+        QCOMPARE(unnamed[0].algorithm, QCryptographicHash::Sha3_256);
+
+        // a changed file: says it was tried both ways
+        {
+            QFile f(root.filePath(QStringLiteral("tape/clip.bin")));
+            QVERIFY(f.open(QIODevice::ReadWrite));
+            f.seek(1000);
+            f.write("X");
+        }
+        QList<HashResult> changed;
+        check(root.filePath(QStringLiteral("tape/checksums.txt")), &changed);
+        QCOMPARE(changed.size(), 1);
+        QCOMPARE(changed[0].state, HashResult::Differs);
+        QCOMPARE(changed[0].error, QStringLiteral("differs from the list (as SHA-256 and SHA3-256)"));
+    }
+
     void hashEngineCreatesAndChecks()
     {
         QTemporaryDir tmp;
@@ -704,6 +937,8 @@ private slots:
         options.blockSize = 1024 * 1024;
         options.mode = HashOptions::CreateList;
         options.baseDir = root.filePath(QStringLiteral("tape"));
+        QCOMPARE(options.algorithm, QCryptographicHash::Sha3_256); // the default
+        options.algorithm = QCryptographicHash::Sha256;
         options.listFile = root.filePath(QStringLiteral("lists/tape.sha256"));
         QList<HashResult> results;
         int good = -1, failed = -1, listEntries = -1;

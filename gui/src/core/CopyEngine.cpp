@@ -1,5 +1,6 @@
 #include "core/CopyEngine.h"
 
+#include "core/BlockPipeline.h"
 #include "core/HashFiles.h"
 
 #include <QCryptographicHash>
@@ -21,8 +22,13 @@ CopyEngine::CopyEngine(QObject *parent)
 
 void CopyEngine::configure(const QStringList &sources, const QString &destinationDir, const CopyOptions &options)
 {
-    m_sources = sources;
-    m_destination = destinationDir;
+    // absolute from here on: the hash list's paths are made relative to the
+    // destination, and QDir::relativeFilePath() leaves a relative path as it is
+    // (a list written as "dst/Holiday/a.txt" instead of "Holiday/a.txt")
+    m_sources.clear();
+    for (const QString &s : sources)
+        m_sources << QDir::cleanPath(QFileInfo(s).absoluteFilePath());
+    m_destination = destinationDir.isEmpty() ? QString() : QDir::cleanPath(QFileInfo(destinationDir).absoluteFilePath());
     m_options = options;
     resetControl();
 }
@@ -209,8 +215,18 @@ CopyResult CopyEngine::copyOne(int index, const CopyPlanItem &item, qint64 doneB
         return r;
     }
 
-    QCryptographicHash hash(m_options.hashAlgorithm);
-    QByteArray buffer(m_options.blockSize, Qt::Uninitialized);
+    // This thread reads; the hash and the write run in threads of their own
+    // at the same time, so the copy goes at the speed of the slowest of the
+    // three instead of their sum. The writer writes blocks in order.
+    ParallelHash hash({m_options.hashAlgorithm});
+    QString writeError;
+    BlockWorker writer([&out, &writeError](const QByteArray &block) {
+        if (out.write(block.constData(), block.size()) != block.size()) {
+            writeError = out.errorString();
+            return false;
+        }
+        return true;
+    });
     bool first = true;
     qint64 fileDone = 0;
     QElapsedTimer speedClock;
@@ -221,7 +237,9 @@ CopyResult CopyEngine::copyOne(int index, const CopyPlanItem &item, qint64 doneB
             r.error = QStringLiteral("cancelled");
             break;
         }
-        const qint64 n = in.read(buffer.data(), buffer.size());
+        // a new block each time: the hash and write threads may still hold the last one
+        QByteArray block(m_options.blockSize, Qt::Uninitialized);
+        const qint64 n = in.read(block.data(), block.size());
         if (first) {
             r.seekSeconds = clock.nsecsElapsed() / 1e9; // open + first block from the medium
             first = false;
@@ -232,9 +250,10 @@ CopyResult CopyEngine::copyOne(int index, const CopyPlanItem &item, qint64 doneB
         }
         if (n == 0)
             break;
-        hash.addData(QByteArrayView(buffer.constData(), n));
-        if (out.write(buffer.constData(), n) != n) {
-            r.error = QStringLiteral("write error: %1").arg(out.errorString());
+        block.truncate(n);
+        hash.addData(block);
+        if (!writer.push(block)) {
+            r.error = QStringLiteral("write error: %1").arg(writeError);
             break;
         }
         fileDone += n;
@@ -246,6 +265,13 @@ CopyResult CopyEngine::copyOne(int index, const CopyPlanItem &item, qint64 doneB
         }
     }
     in.close();
+    // every block on its way out before the file is flushed and closed
+    if (r.error.isEmpty()) {
+        if (!writer.finish())
+            r.error = QStringLiteral("write error: %1").arg(writeError);
+    } else {
+        writer.abort();
+    }
     if (!out.flush() && r.error.isEmpty())
         r.error = QStringLiteral("write error: %1").arg(out.errorString());
     out.close();
@@ -254,10 +280,11 @@ CopyResult CopyEngine::copyOne(int index, const CopyPlanItem &item, qint64 doneB
     if (r.error.isEmpty() && fileDone != src.size())
         r.error = QStringLiteral("size changed while copying (%1 of %2 bytes)").arg(fileDone).arg(src.size());
     if (!r.error.isEmpty()) {
+        hash.abort();
         QFile::remove(part);
         return r;
     }
-    r.hash = hash.result();
+    r.hash = hash.results().value(0);
 
     if (QFile::exists(item.destination) && !QFile::remove(item.destination)) {
         QFile::remove(part);
@@ -279,7 +306,7 @@ CopyResult CopyEngine::copyOne(int index, const CopyPlanItem &item, qint64 doneB
         QElapsedTimer vclock;
         vclock.start();
         QFile check(item.destination);
-        QCryptographicHash vhash(m_options.hashAlgorithm);
+        ParallelHash vhash({m_options.hashAlgorithm}); // reads here, hashes in its own thread
         if (!check.open(QIODevice::ReadOnly | QIODevice::Unbuffered)) {
             r.error = QStringLiteral("cannot read the copy back: %1").arg(check.errorString());
             return r;
@@ -289,13 +316,15 @@ CopyResult CopyEngine::copyOne(int index, const CopyPlanItem &item, qint64 doneB
                 r.error = QStringLiteral("cancelled during verification");
                 return r;
             }
-            const qint64 n = check.read(buffer.data(), buffer.size());
+            QByteArray block(m_options.blockSize, Qt::Uninitialized);
+            const qint64 n = check.read(block.data(), block.size());
             if (n <= 0)
                 break;
-            vhash.addData(QByteArrayView(buffer.constData(), n));
+            block.truncate(n);
+            vhash.addData(block);
         }
+        r.verified = vhash.results().value(0) == r.hash;
         r.verifySeconds = vclock.nsecsElapsed() / 1e9;
-        r.verified = vhash.result() == r.hash;
         if (!r.verified) {
             r.error = QStringLiteral("verification failed: the copy reads back different");
             return r;

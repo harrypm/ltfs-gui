@@ -48,7 +48,7 @@ On Windows the files then show a small x on their icons (the *offline* attribute
 
 Use the **Browser** tab: this computer on one side, the tape on the other. It copies one file at a time in large blocks, checks each copy, and shows per file how long the tape took to reach it (seek) and to transfer it. Explorer or a file manager also works for copying.
 
-To be able to check the tape later, choose **Hash files: One hash list for the copy** before copying: the copy then leaves a list such as `Holiday.sha256` beside the folder on the tape (the format of `sha256sum`). The **Hash** button above each file list writes such files for what is already there, and checks files against a list.
+To be able to check the tape later, choose **Hash files: One hash list for the copy** before copying: the copy then leaves a list such as `Holiday.sha3-256` beside the folder on the tape (SHA3-256 by default, in the format of `sha256sum`; pick SHA-256 next to it for lists that `sha256sum -c` can check on any computer). The **Hash** button above each file list writes such files for what is already there, and checks files against a list.
 
 ## 5. Unmount
 
@@ -67,8 +67,8 @@ ltfs-gui-cli list                      # drives
 ltfs-gui-cli tape                      # the loaded cartridge
 ltfs-gui-cli mount T: --ro             # Linux: a folder instead of T:
 ltfs-gui-cli copy T:\Photos D:\Restore
-ltfs-gui-cli copy D:\Photos T:\ --hash-files list   # also writes T:\Photos.sha256
-ltfs-gui-cli hash check T:\Photos.sha256             # read the tape's files and compare
+ltfs-gui-cli copy D:\Photos T:\ --hash-files list   # also writes T:\Photos.sha3-256
+ltfs-gui-cli hash check T:\Photos.sha3-256           # read the tape's files and compare
 ltfs-gui-cli unmount T:
 ltfs-gui-cli format --serial ABC123 --name "Archive 3" --yes
 ```

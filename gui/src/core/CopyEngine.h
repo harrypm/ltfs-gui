@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/FileJob.h"
+#include "core/HashFiles.h"
 
 #include <QByteArray>
 #include <QCryptographicHash>
@@ -31,7 +32,7 @@ struct CopyOptions {
     enum HashFiles { NoHashFiles, HashList, HashBesideEach };
     HashFiles hashFiles = NoHashFiles;
     // the hash computed while copying: for verification and the hash files
-    QCryptographicHash::Algorithm hashAlgorithm = QCryptographicHash::Sha256;
+    QCryptographicHash::Algorithm hashAlgorithm = hashfile::kDefaultAlgorithm;
     QString hashListName; // HashList: the list's file name (empty: named after what is copied)
     int blockSize = 8 * 1024 * 1024;
 };

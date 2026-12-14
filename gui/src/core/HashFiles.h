@@ -15,20 +15,33 @@
 //     sha256sum -c Holiday.sha256
 // and what the hasher's own Check reads (it also reads the "SHA256 (path) =
 // <hex>" form of the BSD and macOS tools).
+//
+// SHA-3 lists are the same text; their extension (.sha3-256, .sha3-384,
+// .sha3-512) says which algorithm, because SHA3-256 and SHA3-512 hashes have
+// the lengths of SHA-256 and SHA-512 ones.
 namespace ltfsgui {
 
 namespace hashfile {
 
 using Algorithm = QCryptographicHash::Algorithm;
 
-// The algorithms offered, the default first: SHA-256, SHA-512, SHA-1, MD5.
+// The algorithms offered, the default first: SHA3-256, SHA3-384, SHA3-512,
+// then SHA-256 and SHA-512 (sha256sum/sha512sum on every system), then the
+// legacy SHA-1 and MD5.
 QList<Algorithm> algorithms();
-QString algorithmName(Algorithm a);   // "SHA-256"
-QString extension(Algorithm a);       // "sha256"
-// "sha256", "SHA-256", "md5", ...
+// SHA3-256: current, and on this code the fastest of the SHA family.
+constexpr QCryptographicHash::Algorithm kDefaultAlgorithm = QCryptographicHash::Sha3_256;
+QString algorithmName(Algorithm a);   // "SHA-256", "SHA3-256"
+QString extension(Algorithm a);       // "sha256", "sha3-256"
+// "sha256", "SHA-256", "SHA2-256", "sha3-256", "SHA3_512", "md5", ...
 bool algorithmFromText(const QString &text, Algorithm *out);
-// By a hash's length in bytes (16, 20, 32, 64).
+// By a hash's length in bytes (16, 20, 32, 48, 64): the first algorithm of
+// that length (SHA-2 before SHA-3).
 bool algorithmOfHash(const QByteArray &hash, Algorithm *out);
+// Every algorithm whose hashes have this length, SHA-2 first.
+QList<Algorithm> algorithmsOfHash(const QByteArray &hash);
+// "Hash lists (*.sha256 *.sha512 ...)" for file dialogs.
+QString fileDialogFilter();
 // True for a name that ends in one of the extensions above.
 bool isHashFile(const QString &fileName);
 // "<file>.sha256": the hash file beside one file.
@@ -37,7 +50,14 @@ QString besideName(const QString &file, Algorithm a);
 struct Entry {
     QString path;    // as in the list: relative, forward slashes
     QByteArray hash; // raw bytes
+    int algorithm = -1; // named on its line ("SHA3-256 (path) = ..."), else -1
 };
+
+// The algorithms to check an entry with: the one its line names; else the one
+// the list's extension names, when the lengths agree; else every algorithm
+// of the hash's length (a list called "checksums.txt" with 64-digit hashes
+// may be SHA-256 or SHA3-256: the file is read once and both are computed).
+QList<Algorithm> candidatesFor(const Entry &entry, const QString &listFile);
 
 QByteArray format(const QList<Entry> &entries);
 // Lines that are not entries (and not comments or empty) are named in problems.
@@ -57,7 +77,7 @@ struct HashOptions {
         Check             // read the files a list names and compare
     };
     Mode mode = CreateList;
-    QCryptographicHash::Algorithm algorithm = QCryptographicHash::Sha256; // Check: taken from each hash's length
+    QCryptographicHash::Algorithm algorithm = hashfile::kDefaultAlgorithm; // Check: from the list (candidatesFor)
     QString baseDir;  // the folder the list's paths are relative to
     QString listFile; // CreateList: the file to write. Check: the list to read
     int blockSize = 8 * 1024 * 1024;
@@ -71,6 +91,7 @@ struct HashResult {
     double readSeconds = 0; // whole file
     State state = Failed;
     QByteArray hash;
+    QCryptographicHash::Algorithm algorithm = QCryptographicHash::Sha256; // of hash
     QByteArray expected;    // Check: what the list says
     QString hashFile;       // CreateBesideEach: the file written
     QString error;
@@ -103,7 +124,10 @@ signals:
 private:
     void runCreate();
     void runCheck();
-    HashResult hashOne(const QString &file, QCryptographicHash::Algorithm algorithm, qint64 doneBefore, qint64 total);
+    // Reads the file once and computes every algorithm given; hash and
+    // algorithm of the result are the first, *all gets each.
+    HashResult hashOne(const QString &file, const QList<QCryptographicHash::Algorithm> &algorithms, qint64 doneBefore, qint64 total,
+                       QList<QByteArray> *all = nullptr);
 
     QStringList m_sources;
     HashOptions m_options;
